@@ -388,31 +388,6 @@
         arrayUnion,
         increment,
       } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
-      import {
-        assertActiveRenterSession,
-        buildDriveChatUploadRequest,
-        buildOutboundChatPayloads,
-        countUnreadAdminMessages,
-        extractDriveDirectUrl,
-        extractMessageImageFields,
-        getDriveImageFallbackUrls,
-        isActiveRenterSession,
-        mergeAndIsolateChatMessages,
-        normalizeDriveDirectUrl,
-        parseMessageTimestamp,
-        resolveChatBubbleContent,
-        validateChatImageFile,
-      } from "/src/chat/chatBackend.ts";
-      import {
-        SESSION_REVOCATION_MESSAGES,
-        buildFirestoreSessionClaim,
-        evaluateSessionDocSnapshot,
-        evaluateUserDocSnapshot,
-        generateSessionId,
-        isStoredSessionShapeValid,
-        normalizeAccountStatus,
-      } from "/src/auth/sessionGuard.ts";
-      import { renderPaymentRoseCardHtml } from "/src/billing/paymentRose.ts";
 
       /* ======================================================================
        * EXACT SITE 2 FIREBASE & GOOGLE APPS SCRIPT CONFIGURATION
@@ -509,6 +484,1328 @@
           .trim()
           .replace(/[^a-zA-Z0-9_-]/g, "_")
           .toUpperCase();
+
+      /* ======================================================================
+       * SELF-CONTAINED SESSION GUARD, PRIVATE CHAT & PAYMENT ROSE MODULES
+       * (Bundled inline so downloaded standalone index.html works offline/file://)
+       * ==================================================================== */
+      const BLOCKED_STATUS_VALUES = new Set([
+        "blocked",
+        "inactive",
+        "suspended",
+        "deleted",
+        "disabled",
+        "revoked",
+      ]);
+
+      const SESSION_REVOCATION_MESSAGES = {
+        DELETED:
+          "Your Renter account was removed by the Administrator. You have been signed out.",
+        BLOCKED:
+          "Your account has been blocked by the Administrator. You have been signed out.",
+        ROLE_REVOKED:
+          "Access Denied: Only Active Renters can log into this portal.",
+        SESSION_REPLACED:
+          "You have been signed out because your account was logged in on another device or browser.",
+        UID_CHANGED:
+          "Your Unique ID assignment changed. Please sign in again.",
+      };
+
+      function normStr(v) {
+        return String(v ?? "").trim();
+      }
+
+      function generateSessionId(nowMs = Date.now()) {
+        if (typeof globalThis.crypto?.randomUUID === "function") {
+          return `sess_${nowMs}_${globalThis.crypto.randomUUID().replace(/-/g, "")}`;
+        }
+        if (typeof globalThis.crypto?.getRandomValues === "function") {
+          const bytes = new Uint8Array(16);
+          globalThis.crypto.getRandomValues(bytes);
+          const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+          return `sess_${nowMs}_${hex}`;
+        }
+        const fallback = `${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+        return `sess_${nowMs}_${fallback}`;
+      }
+
+      function normalizeAccountStatus(record) {
+        if (!record || typeof record !== "object") return "blocked";
+        if (record.isBlocked === true || record.blocked === true) return "blocked";
+        const st = normStr(record.status || "active").toLowerCase();
+        if (BLOCKED_STATUS_VALUES.has(st)) return "blocked";
+        return "active";
+      }
+
+      function isRenterRoleValue(role) {
+        return normStr(role).toLowerCase() === "renter";
+      }
+
+      function isStoredSessionShapeValid(parsed) {
+        if (!parsed || typeof parsed !== "object") return false;
+        if (!normUid(parsed.uniqueId) || !normStr(parsed.docId) || !normStr(parsed.collection)) return false;
+        if (!isRenterRoleValue(parsed.role)) return false;
+        if (normalizeAccountStatus(parsed) === "blocked") return false;
+        return true;
+      }
+
+      function buildFirestoreSessionClaim(params) {
+        const sid = normStr(params.sessionId);
+        const uid = normStr(params.uniqueId);
+        if (!sid) throw new Error("Cannot claim Firestore session without a valid sessionId.");
+        if (!uid) throw new Error("Cannot claim Firestore session without a valid uniqueId.");
+        const nowMs = Number(params.nowMs || Date.now());
+
+        const userDocPatch = {
+          status: "active",
+          isBlocked: false,
+          sessionId: sid,
+          activeSessionId: sid,
+          lastLoginAtMs: nowMs,
+          sessionUpdatedAtMs: nowMs,
+          lastSessionSite: "site3_renter",
+        };
+
+        const sessionRegistryDoc = {
+          uniqueId: uid,
+          renterId: uid,
+          userDocId: normStr(params.docId),
+          userCollection: normStr(params.collection),
+          username: normStr(params.username || ""),
+          name: normStr(params.name || ""),
+          role: "renter",
+          status: "active",
+          sessionId: sid,
+          loggedInAtMs: nowMs,
+          updatedAtMs: nowMs,
+          site: "site3_renter",
+        };
+
+        return { userDocPatch, sessionRegistryDoc };
+      }
+
+      function evaluateUserDocSnapshot(params) {
+        const { exists, data, localSession } = params;
+        if (!exists || !data) {
+          return {
+            valid: false,
+            status: "blocked",
+            code: "DELETED",
+            reason: SESSION_REVOCATION_MESSAGES.DELETED,
+          };
+        }
+        const accountStatus = normalizeAccountStatus(data);
+        if (accountStatus === "blocked") {
+          return {
+            valid: false,
+            status: "blocked",
+            code: "BLOCKED",
+            reason: SESSION_REVOCATION_MESSAGES.BLOCKED,
+          };
+        }
+        if (!isRenterRoleValue(data.role)) {
+          return {
+            valid: false,
+            status: "blocked",
+            code: "ROLE_REVOKED",
+            reason: SESSION_REVOCATION_MESSAGES.ROLE_REVOKED,
+          };
+        }
+        const liveUid = normUid(data.uniqueId || data.renterId || data.userId || "");
+        if (liveUid && liveUid !== normUid(localSession.uniqueId)) {
+          return {
+            valid: false,
+            status: "blocked",
+            code: "UID_CHANGED",
+            reason: SESSION_REVOCATION_MESSAGES.UID_CHANGED,
+          };
+        }
+        const localSid = normStr(localSession.sessionId);
+        const remoteSid = normStr(data.sessionId || data.activeSessionId || "");
+        if (localSid && remoteSid && remoteSid !== localSid) {
+          return {
+            valid: false,
+            status: "active",
+            code: "SESSION_REPLACED",
+            reason: SESSION_REVOCATION_MESSAGES.SESSION_REPLACED,
+          };
+        }
+        return { valid: true, status: "active" };
+      }
+
+      function evaluateSessionDocSnapshot(params) {
+        const { exists, data, localSession } = params;
+        if (!exists || !data) {
+          return { valid: true, status: "active" };
+        }
+        const accountStatus = normalizeAccountStatus(data);
+        if (accountStatus === "blocked") {
+          return {
+            valid: false,
+            status: "blocked",
+            code: "BLOCKED",
+            reason: SESSION_REVOCATION_MESSAGES.BLOCKED,
+          };
+        }
+        const localSid = normStr(localSession.sessionId);
+        const remoteSid = normStr(data.sessionId || data.activeSessionId || "");
+        if (localSid && remoteSid && remoteSid !== localSid) {
+          return {
+            valid: false,
+            status: "active",
+            code: "SESSION_REPLACED",
+            reason: SESSION_REVOCATION_MESSAGES.SESSION_REPLACED,
+          };
+        }
+        return { valid: true, status: "active" };
+      }
+
+      const CHAT_DRIVE_CONFIG = {
+        parentFolderId: "17gWKZoBMIt4EeHqzjOLJHpRAoRLqlBWF",
+        dedicatedSubfolderName: "KirayaHub_Private_Chat_Images",
+        category: "private_chat",
+        maxFileBytes: 15 * 1024 * 1024,
+        allowedMimeTypes: new Set([
+          "image/jpeg",
+          "image/jpg",
+          "image/png",
+          "image/webp",
+          "image/gif",
+          "image/avif",
+          "image/heic",
+          "image/heif",
+        ]),
+      };
+
+      const MAX_CHAT_TEXT_LENGTH = 4000;
+
+      const ADMIN_ROLES = new Set([
+        "admin",
+        "super_admin",
+        "superadmin",
+        "site2_admin",
+        "property_admin",
+        "owner",
+        "landlord",
+        "manager",
+      ]);
+
+      const INTERNAL_ONLY_VISIBILITIES = new Set([
+        "internal_admin",
+        "admin_only",
+        "admins_only",
+        "private_admin",
+      ]);
+
+      const BLOCKED_STATUSES = new Set([
+        "blocked",
+        "inactive",
+        "suspended",
+        "deleted",
+        "disabled",
+      ]);
+
+      function isAuthorizedAdminRole(role) {
+        const normalized = String(role || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+        return ADMIN_ROLES.has(normalized);
+      }
+
+      function isActiveRenterSession(session) {
+        if (!session || typeof session !== "object") return false;
+        if (String(session.role || "").trim().toLowerCase() !== "renter") return false;
+        if (!normUid(session.uniqueId) || !String(session.docId || "").trim() || !String(session.collection || "").trim()) {
+          return false;
+        }
+        if (session.isBlocked === true || session.blocked === true) return false;
+        const st = String(session.status || "Active").trim().toLowerCase();
+        if (BLOCKED_STATUSES.has(st)) return false;
+        return true;
+      }
+
+      function assertActiveRenterSession(session) {
+        if (!isActiveRenterSession(session)) {
+          throw new Error("Access Denied: Only active Renters can transmit messages in this private chat.");
+        }
+        return session;
+      }
+
+      function sanitizeChatText(raw) {
+        const cleaned = String(raw ?? "")
+          .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+          .trim();
+        if (cleaned.length > MAX_CHAT_TEXT_LENGTH) {
+          return cleaned.slice(0, MAX_CHAT_TEXT_LENGTH);
+        }
+        return cleaned;
+      }
+
+      function extractGoogleDriveFileId(raw) {
+        const url = String(raw || "").trim();
+        if (!url) return "";
+
+        const patterns = [
+          /drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]{10,})/i,
+          /drive\.google\.com\/(?:open|uc|thumbnail)\?[^#]*\bid=([a-zA-Z0-9_-]{10,})/i,
+          /drive\.usercontent\.google\.com\/(?:u\/\d+\/)?(?:download|uc)\?[^#]*\bid=([a-zA-Z0-9_-]{10,})/i,
+          /docs\.google\.com\/(?:uc|file\/d)\/(?:[^?#]*\bid=)?([a-zA-Z0-9_-]{10,})/i,
+          /docs\.google\.com\/uc\?[^#]*\bid=([a-zA-Z0-9_-]{10,})/i,
+          /lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]{10,})(?:=[^/?#\s]*)?/i,
+        ];
+
+        for (const re of patterns) {
+          const m = url.match(re);
+          if (m?.[1]) return m[1];
+        }
+
+        const shortPatterns = [
+          /drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i,
+          /drive\.google\.com\/(?:open|uc|thumbnail)\?[^#]*\bid=([a-zA-Z0-9_-]+)/i,
+          /drive\.usercontent\.google\.com\/[^?#]*\?[^#]*\bid=([a-zA-Z0-9_-]+)/i,
+          /docs\.google\.com\/uc\?[^#]*\bid=([a-zA-Z0-9_-]+)/i,
+          /lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)(?:=[^/?#\s]*)?/i,
+        ];
+        for (const re of shortPatterns) {
+          const m = url.match(re);
+          if (m?.[1]) return m[1];
+        }
+
+        return "";
+      }
+
+      function normalizeDriveDirectUrl(raw, fallbackFileId) {
+        const url = String(raw || "").trim();
+        const explicitId = String(fallbackFileId || "").trim();
+        const extractedId = extractGoogleDriveFileId(url) || explicitId;
+        if (extractedId && /^[a-zA-Z0-9_-]+$/.test(extractedId)) {
+          return `https://lh3.googleusercontent.com/d/${extractedId}`;
+        }
+        return url;
+      }
+
+      function isPrivateOrLoopbackHost(hostname) {
+        const h = hostname.toLowerCase();
+        if (
+          h === "localhost" ||
+          h === "127.0.0.1" ||
+          h === "::1" ||
+          h === "[::1]" ||
+          h === "0.0.0.0" ||
+          h.endsWith(".local") ||
+          h.endsWith(".internal")
+        ) {
+          return true;
+        }
+        if (/^10\.\d+\.\d+\.\d+$/.test(h)) return true;
+        if (/^192\.168\.\d+\.\d+$/.test(h)) return true;
+        if (/^169\.254\.\d+\.\d+$/.test(h)) return true;
+        if (/^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(h)) return true;
+        return false;
+      }
+
+      function isSafeAccessibleImageUrl(raw) {
+        const url = String(raw || "").trim();
+        if (!url) return false;
+        if (/^(?:data:|blob:|javascript:|vbscript:|file:)/i.test(url)) return false;
+        try {
+          const parsed = new URL(url);
+          if (parsed.protocol !== "https:") return false;
+          if (!parsed.hostname || isPrivateOrLoopbackHost(parsed.hostname)) return false;
+          return true;
+        } catch {
+          return false;
+        }
+      }
+
+      function getDriveImageFallbackUrls(rawUrl, fallbackFileId) {
+        const url = String(rawUrl || "").trim();
+        const explicitId = String(fallbackFileId || "").trim();
+        const driveId = extractGoogleDriveFileId(url) || (/^[a-zA-Z0-9_-]+$/.test(explicitId) ? explicitId : "");
+
+        const candidates = [];
+        if (driveId) {
+          candidates.push(
+            `https://lh3.googleusercontent.com/d/${driveId}`,
+            `https://drive.google.com/thumbnail?id=${driveId}&sz=w1600`,
+            `https://drive.google.com/uc?export=view&id=${driveId}`
+          );
+        }
+        if (url) {
+          candidates.push(url);
+        }
+
+        const deduped = [];
+        for (const c of candidates) {
+          if (isSafeAccessibleImageUrl(c) && !deduped.includes(c)) {
+            deduped.push(c);
+          }
+        }
+        return deduped;
+      }
+
+      function extractMessageImageFields(raw) {
+        if (!raw || typeof raw !== "object") {
+          return { imageUrl: "", driveFileId: "", rawUrl: "" };
+        }
+        const att =
+          typeof raw.attachment === "object" && raw.attachment !== null
+            ? raw.attachment
+            : null;
+
+        const rawCandidates = [
+          raw.imageUrl,
+          raw.fileUrl,
+          raw.photoUrl,
+          raw.attachmentUrl,
+          raw.mediaUrl,
+          raw.directUrl,
+          raw.image,
+          raw.url,
+          att?.imageUrl,
+          att?.directUrl,
+          att?.fileUrl,
+          att?.url,
+        ]
+          .map((v) => String(v ?? "").trim())
+          .filter(Boolean);
+
+        const rawUrl = rawCandidates[0] || "";
+        const explicitFileId = String(
+          raw.driveFileId || raw.fileId || att?.driveFileId || att?.fileId || ""
+        ).trim();
+
+        const driveFileId = extractGoogleDriveFileId(rawUrl) || explicitFileId;
+        const normalized = normalizeDriveDirectUrl(rawUrl, driveFileId);
+        const imageUrl = normalized && isSafeAccessibleImageUrl(normalized) ? normalized : "";
+
+        return { imageUrl, driveFileId, rawUrl };
+      }
+
+      function validateChatImageFile(file) {
+        if (!file) throw new Error("No image file selected.");
+        const mime = String(file.type || "").trim().toLowerCase();
+        const name = String(file.name || "").trim().toLowerCase();
+        const hasAllowedExt = /\.(jpe?g|png|webp|gif|avif|heic|heif)$/i.test(name);
+        if (mime && !CHAT_DRIVE_CONFIG.allowedMimeTypes.has(mime) && !mime.startsWith("image/")) {
+          throw new Error("Only image files (JPG, PNG, WebP, GIF) can be uploaded in private chat.");
+        }
+        if (!mime && !hasAllowedExt) {
+          throw new Error("Unsupported file type. Please choose a valid image.");
+        }
+        const size = Number(file.size || 0);
+        if (size > CHAT_DRIVE_CONFIG.maxFileBytes) {
+          throw new Error("Image is too large. Maximum allowed size is 15 MB.");
+        }
+      }
+
+      function buildDriveChatUploadRequest(params) {
+        const s = assertActiveRenterSession(params.session);
+        const b64 = String(params.fileBase64 || "").trim();
+        if (!b64) {
+          throw new Error("Encoded image payload is empty.");
+        }
+        const nowMs = Number(params.nowMs || Date.now());
+        const safeUid = sanitizeChatKey(s.uniqueId).toUpperCase();
+        const folderId = String(params.folderId || CHAT_DRIVE_CONFIG.parentFolderId).trim();
+
+        return {
+          action: "upload_drive_file",
+          folderId,
+          parentFolderId: folderId,
+          subfolderName: CHAT_DRIVE_CONFIG.dedicatedSubfolderName,
+          dedicatedFolder: CHAT_DRIVE_CONFIG.dedicatedSubfolderName,
+          driveFolderPath: `${CHAT_DRIVE_CONFIG.dedicatedSubfolderName}/${safeUid}`,
+          fileBase64: b64,
+          fileName: `CHAT_${safeUid}_${nowMs}.jpg`,
+          mimeType: params.mimeType || "image/jpeg",
+          category: CHAT_DRIVE_CONFIG.category,
+          label: `${s.uniqueId}_site3_to_site2_chat`,
+          renterId: s.uniqueId,
+          renterUniqueId: s.uniqueId,
+          sourceSite: "site3_renter",
+          targetSite: "site2_admin",
+          makePublicReadable: true,
+        };
+      }
+
+      function extractDriveDirectUrl(uploadResponse) {
+        const res = uploadResponse || {};
+        const d = typeof res.data === "object" && res.data !== null ? res.data : res;
+        if (res.ok === false) {
+          throw new Error(String(res.error || "Google Drive upload failed."));
+        }
+
+        const rawUrlCandidates = [
+          d.directUrl,
+          d.imageUrl,
+          d.fileUrl,
+          d.webContentLink,
+          d.webViewLink,
+          d.thumbnailLink,
+          d.url,
+        ]
+          .map((v) => String(v ?? "").trim())
+          .filter(Boolean);
+
+        const rawCandidate = rawUrlCandidates[0] || "";
+        const explicitFileId = String(d.fileId || d.id || "").trim();
+        const fileId = explicitFileId || extractGoogleDriveFileId(rawCandidate);
+
+        const normalized = normalizeDriveDirectUrl(rawCandidate, fileId);
+        if (!isSafeAccessibleImageUrl(normalized)) {
+          throw new Error(
+            "Google Drive did not return a valid accessible HTTPS image URL. Upload aborted to protect Firebase."
+          );
+        }
+
+        return {
+          fileId,
+          imageUrl: normalized,
+          fallbackUrls: getDriveImageFallbackUrls(normalized, fileId),
+          driveFolder: String(d.folderName || d.subfolderName || CHAT_DRIVE_CONFIG.dedicatedSubfolderName),
+        };
+      }
+
+      function buildOutboundChatPayloads(params) {
+        const s = assertActiveRenterSession(params.session);
+        const cleanText = sanitizeChatText(params.text || "");
+        const explicitFileId = String(params.driveFileId || "").trim();
+        const normalizedImg =
+          params.imageUrl || explicitFileId
+            ? normalizeDriveDirectUrl(params.imageUrl || "", explicitFileId)
+            : "";
+        const resolvedDriveFileId = extractGoogleDriveFileId(normalizedImg) || explicitFileId;
+
+        if (normalizedImg && !isSafeAccessibleImageUrl(normalizedImg)) {
+          throw new Error("Only accessible HTTPS Google Drive image URLs can be stored in Firebase.");
+        }
+        if (!cleanText && !normalizedImg) {
+          throw new Error("Cannot send an empty chat message.");
+        }
+
+        const uid = s.uniqueId;
+        const rKey = sanitizeChatKey(uid);
+        const roomId = buildChatRoomId(uid);
+        const nowMs = Number(params.nowMs || Date.now());
+        const msgId =
+          String(params.msgId || "").trim() || `msg_${nowMs}_${Math.random().toString(36).slice(2, 7)}`;
+        const renterName = String(params.renterName || s.name || "Renter").trim();
+        const flatName = String(params.flatName || s.assignedFlat || "").trim();
+        const propertyName = String(params.propertyName || s.assignedProperty || "").trim();
+        const driveFolder = String(params.driveFolder || CHAT_DRIVE_CONFIG.dedicatedSubfolderName).trim();
+
+        const messagePayload = {
+          id: msgId,
+          roomId,
+          text: cleanText,
+          imageUrl: normalizedImg,
+          fileUrl: normalizedImg,
+          driveFileId: normalizedImg ? resolvedDriveFileId : "",
+          driveFolder: normalizedImg ? driveFolder : "",
+          senderId: uid,
+          senderKey: rKey,
+          senderName: renterName,
+          senderRole: "renter",
+          senderSite: "site3_renter",
+          recipientRole: "admin",
+          recipientSite: "site2_admin",
+          targetSite: "site2_admin",
+          renterUniqueId: uid,
+          renterId: uid,
+          isolatedToRenterId: uid,
+          visibility: "admin_and_owner_renter",
+          createdAtMs: nowMs,
+          createdAtIso: new Date(nowMs).toISOString(),
+          readBy: [rKey],
+        };
+
+        const previewText = cleanText || "📷 Shared an attachment";
+
+        const roomHeaderBase = {
+          roomId,
+          roomType: "admin_renter",
+          participants: [rKey, "admin"],
+          allowedRoles: ["renter", "admin"],
+          renterUniqueId: uid,
+          renterId: uid,
+          isolatedToRenterId: uid,
+          renterName,
+          flatName,
+          propertyName,
+          lastMessageId: msgId,
+          lastMessageText: previewText,
+          lastMessageSenderRole: "renter",
+          lastMessageAtMs: nowMs,
+          ...(normalizedImg
+            ? { imageUrl: normalizedImg, fileUrl: normalizedImg, driveFileId: resolvedDriveFileId, driveFolder }
+            : {}),
+          updatedAtMs: nowMs,
+          source: "site3_renter",
+          sourceSite: "site3_renter",
+          targetSite: "site2_admin",
+          recipientRole: "admin",
+        };
+
+        const chatsDocBase = {
+          renterId: uid,
+          uniqueId: uid,
+          isolatedToRenterId: uid,
+          renterName,
+          flatName,
+          propertyName,
+          roomId,
+          allowedRoles: ["renter", "admin"],
+          lastMessageId: msgId,
+          lastMessageText: previewText,
+          lastMessageSenderRole: "renter",
+          lastMessageAtMs: nowMs,
+          updatedAtMs: nowMs,
+          source: "site3_renter",
+          sourceSite: "site3_renter",
+          targetSite: "site2_admin",
+          recipientRole: "admin",
+          ...(normalizedImg
+            ? { imageUrl: normalizedImg, fileUrl: normalizedImg, driveFileId: resolvedDriveFileId, driveFolder }
+            : {}),
+        };
+
+        return {
+          uid,
+          rKey,
+          roomId,
+          msgId,
+          messagePayload,
+          roomHeaderBase,
+          chatsDocBase,
+        };
+      }
+
+      function parseMessageTimestamp(m) {
+        if (!m || typeof m !== "object") return 0;
+        if (Number(m.createdAtMs || 0)) return Number(m.createdAtMs);
+        if (Number(m.timestampMs || 0)) return Number(m.timestampMs);
+        if (typeof m.createdAt?.toMillis === "function") return m.createdAt.toMillis();
+        if (typeof m.timestamp?.toMillis === "function") return m.timestamp.toMillis();
+        const parsed = Date.parse(String(m.createdAtIso || m.createdAt || m.timestamp || ""));
+        return Number.isNaN(parsed) ? 0 : parsed;
+      }
+
+      function isMessageAuthorizedForRenter(msg, renterUid) {
+        if (!msg || typeof msg !== "object") return false;
+        const activeUid = normUid(renterUid);
+        if (!activeUid) return false;
+        const expectedRoomId = buildChatRoomId(activeUid);
+        const expectedKey = sanitizeChatKey(activeUid);
+
+        const vis = String(msg.visibility || "").trim().toLowerCase();
+        if (vis && INTERNAL_ONLY_VISIBILITIES.has(vis)) return false;
+
+        const recipientRole = String(msg.recipientRole || "").trim().toLowerCase();
+        if (
+          recipientRole &&
+          recipientRole !== "renter" &&
+          recipientRole !== "admin" &&
+          !isAuthorizedAdminRole(recipientRole)
+        ) {
+          return false;
+        }
+
+        const scopedIds = [
+          msg.isolatedToRenterId,
+          msg.renterId,
+          msg.renterUniqueId,
+          msg.targetRenterId,
+        ]
+          .map((v) => String(v ?? "").trim())
+          .filter(Boolean);
+
+        for (const sid of scopedIds) {
+          if (!matchUid(sid, activeUid)) return false;
+        }
+
+        const recipientId = String(msg.recipientId ?? "").trim();
+        if (recipientId && !isAuthorizedAdminRole(recipientId) && !matchUid(recipientId, activeUid)) {
+          return false;
+        }
+
+        const roomId = String(msg.roomId ?? "").trim();
+        if (roomId && roomId.toLowerCase() !== expectedRoomId.toLowerCase()) {
+          return false;
+        }
+
+        const senderRole = String(msg.senderRole || "").trim().toLowerCase();
+        if (senderRole === "renter") {
+          const senderId = String(msg.senderId ?? "").trim();
+          const senderKey = String(msg.senderKey ?? "").trim().toLowerCase();
+          if (senderId && !matchUid(senderId, activeUid)) return false;
+          if (senderKey && senderKey !== expectedKey) return false;
+          return true;
+        }
+
+        if (!senderRole || isAuthorizedAdminRole(senderRole)) {
+          const recSite = String(msg.recipientSite || "").trim().toLowerCase();
+          if (recSite && !recSite.includes("site3") && !recSite.includes("renter")) {
+            return false;
+          }
+          return true;
+        }
+
+        return false;
+      }
+
+      function mergeAndIsolateChatMessages(params) {
+        const {
+          roomMessages,
+          chatsSubMessages,
+          chatsDocArrayMessages,
+          chatsDocTopMessage,
+          renterUid,
+          clearedAtMs = 0,
+        } = params;
+
+        const byKey = new Map();
+        const seenImgUrls = new Set();
+
+        const addMsg = (raw) => {
+          if (!isMessageAuthorizedForRenter(raw, renterUid)) return;
+          const ts = parseMessageTimestamp(raw);
+          if (clearedAtMs && ts && ts <= clearedAtMs) return;
+
+          const { imageUrl: safeImg, driveFileId } = extractMessageImageFields(raw);
+          const txt = sanitizeChatText(raw.text ?? raw.message ?? "");
+          if (!safeImg && !txt) return;
+
+          if (safeImg) seenImgUrls.add(safeImg);
+
+          const normalized = {
+            ...raw,
+            id: String(raw.id || ""),
+            imageUrl: safeImg,
+            fileUrl: safeImg,
+            driveFileId: driveFileId || String(raw.driveFileId || ""),
+            text: txt,
+            createdAtMs: ts,
+            readBy: Array.isArray(raw.readBy) ? raw.readBy.map(String) : [],
+          };
+
+          const idKey = normalized.id;
+          const sigKey = `${String(normalized.senderRole || "")}|${ts}|${safeImg}|${txt}`;
+          const key = idKey || sigKey;
+
+          if (byKey.has(key)) {
+            const prev = byKey.get(key);
+            byKey.set(key, {
+              ...prev,
+              ...normalized,
+              imageUrl: normalized.imageUrl || prev.imageUrl || "",
+              fileUrl: normalized.fileUrl || prev.fileUrl || "",
+              driveFileId: normalized.driveFileId || prev.driveFileId || "",
+              text: normalized.text || prev.text || "",
+              readBy: Array.from(
+                new Set([
+                  ...(Array.isArray(prev.readBy) ? prev.readBy : []),
+                  ...(Array.isArray(normalized.readBy) ? normalized.readBy : []),
+                ])
+              ),
+            });
+          } else {
+            byKey.set(key, normalized);
+          }
+        };
+
+        roomMessages.forEach(addMsg);
+        chatsSubMessages.forEach(addMsg);
+        chatsDocArrayMessages.forEach(addMsg);
+
+        if (chatsDocTopMessage) {
+          const { imageUrl: topImg } = extractMessageImageFields(chatsDocTopMessage);
+          const topId = String(chatsDocTopMessage.id || "");
+          const alreadyPresent =
+            (topId && byKey.has(topId)) || (topImg && seenImgUrls.has(topImg));
+          if (!alreadyPresent) {
+            addMsg(chatsDocTopMessage);
+          }
+        }
+
+        return [...byKey.values()].sort(
+          (a, b) => Number(a.createdAtMs || 0) - Number(b.createdAtMs || 0)
+        );
+      }
+
+      function countUnreadAdminMessages(messages, renterUid) {
+        const rKey = sanitizeChatKey(renterUid);
+        return messages.filter((m) => {
+          const isMine =
+            String(m.senderRole || "").toLowerCase() === "renter" || m.senderKey === rKey;
+          if (isMine) return false;
+          return !(Array.isArray(m.readBy) && m.readBy.includes(rKey));
+        }).length;
+      }
+
+      const INLINE_IMG_URL_RE =
+        /https?:\/\/(?:lh3\.googleusercontent\.com\/(?:d|drive-viewer)\/[^\s]+|drive\.google\.com\/(?:file\/d\/|open\?|uc\?|thumbnail\?)[^\s]+|drive\.usercontent\.google\.com\/[^\s]+|docs\.google\.com\/uc\?[^\s]+|firebasestorage\.googleapis\.com\/[^\s]+|[^\s]+\.(?:png|jpe?g|gif|webp|avif|bmp|svg)(?:\?[^\s]*)?)/gi;
+
+      function resolveChatBubbleContent(m) {
+        const rec = m || {};
+        const { imageUrl: fieldImg, driveFileId: fieldFileId, rawUrl } = extractMessageImageFields(rec);
+        const rawTxt = String(rec.text ?? rec.message ?? "").trim();
+
+        let imgSrc = fieldImg;
+        let driveFileId = fieldFileId;
+        let cleanText = rawTxt;
+
+        if (cleanText) {
+          const matchedUrls = cleanText.match(INLINE_IMG_URL_RE) || [];
+          if (!imgSrc && matchedUrls.length) {
+            const inlineId = extractGoogleDriveFileId(matchedUrls[0]);
+            const normalizedInline = normalizeDriveDirectUrl(matchedUrls[0], inlineId);
+            if (isSafeAccessibleImageUrl(normalizedInline)) {
+              imgSrc = normalizedInline;
+              if (!driveFileId && inlineId) driveFileId = inlineId;
+            }
+          }
+          if (rawUrl) {
+            cleanText = cleanText.split(rawUrl).join("");
+          }
+          if (imgSrc) {
+            cleanText = cleanText.split(imgSrc).join("");
+          }
+          cleanText = cleanText.replace(INLINE_IMG_URL_RE, "").trim();
+        }
+
+        const fallbackUrls = imgSrc ? getDriveImageFallbackUrls(imgSrc, driveFileId) : [];
+
+        return { imgSrc, fallbackUrls, driveFileId, cleanText };
+      }
+
+      function toSafeNonNegativeNumber(val) {
+        const n = Number(val);
+        if (!Number.isFinite(n) || n <= 0) return 0;
+        return n;
+      }
+
+      function formatRoseINR(val) {
+        const n = Number.isFinite(val) ? val : 0;
+        return new Intl.NumberFormat("en-IN", {
+          style: "currency",
+          currency: "INR",
+          maximumFractionDigits: n % 1 === 0 ? 0 : 2,
+        }).format(n);
+      }
+
+      function computePaymentRoseState(latestBill) {
+        const rawTotal = latestBill?.grandTotalBilled ?? latestBill?.totalBill ?? 0;
+        const rawPaid = latestBill?.totalAmountPaid ?? latestBill?.paidAmount;
+        const rawBalance = latestBill?.closingBalance ?? latestBill?.balanceDue;
+
+        const totalBill = toSafeNonNegativeNumber(rawTotal);
+
+        let paidAmount;
+        if (rawPaid !== undefined && rawPaid !== null && rawPaid !== "") {
+          paidAmount = toSafeNonNegativeNumber(rawPaid);
+        } else if (rawBalance !== undefined && rawBalance !== null && rawBalance !== "") {
+          const bal = Number(rawBalance);
+          paidAmount = Number.isFinite(bal) ? Math.max(0, totalBill - bal) : 0;
+        } else {
+          paidAmount = 0;
+        }
+
+        const totalFmt = formatRoseINR(totalBill);
+        const paidFmt = formatRoseINR(paidAmount);
+
+        if (totalBill <= 0) {
+          if (paidAmount > 0) {
+            return {
+              stage: 5,
+              totalBill: 0,
+              paidAmount,
+              extraAmount: paidAmount,
+              rawPercent: 100,
+              displayPercent: 100,
+              barPercent: 100,
+              advancePercent: 100,
+              pillLabel: "Royal Gold Bloom",
+              stageTag: "OVERPAID / ADVANCE",
+              headline: "100% Bloomed — Royal Advance Paid!",
+              subtext: `You paid ${paidFmt} of ${totalFmt} (+${paidFmt} Advance). Extra amount credited to next month!`,
+              accentColor: "#f59e0b",
+              barGradient: "linear-gradient(90deg, #d97706 0%, #f59e0b 55%, #fde047 100%)",
+              tagColorClass: "text-amber-300",
+              footerAccentClass: "text-amber-300",
+              isRoyalGold: true,
+              isZeroBillFallback: true,
+            };
+          }
+
+          return {
+            stage: 4,
+            totalBill: 0,
+            paidAmount: 0,
+            extraAmount: 0,
+            rawPercent: 100,
+            displayPercent: 100,
+            barPercent: 100,
+            advancePercent: 0,
+            pillLabel: "Fully Bloomed!",
+            stageTag: "FULLY PAID",
+            headline: "100% Bloomed — Rent Fully Paid!",
+            subtext: latestBill
+              ? `You paid ${paidFmt} of ${totalFmt}. Your rose is fully bloomed & healthy! Thank you.`
+              : "No pending bill due right now. Your rose is fully bloomed & healthy!",
+            accentColor: "#10b981",
+            barGradient: "linear-gradient(90deg, #059669 0%, #10b981 55%, #34d399 100%)",
+            tagColorClass: "text-emerald-300",
+            footerAccentClass: "text-emerald-300",
+            isRoyalGold: false,
+            isZeroBillFallback: true,
+          };
+        }
+
+        const rawPercent = (paidAmount / totalBill) * 100;
+
+        if (paidAmount <= 0) {
+          return {
+            stage: 1,
+            totalBill,
+            paidAmount: 0,
+            extraAmount: 0,
+            rawPercent: 0,
+            displayPercent: 0,
+            barPercent: 0,
+            advancePercent: 0,
+            pillLabel: "Wilted",
+            stageTag: "UNPAID / DUE",
+            headline: "0% Bloomed — Rent Unpaid",
+            subtext: `You paid ${formatRoseINR(0)} of ${totalFmt}. Water your rose by paying rent!`,
+            accentColor: "#9ca3af",
+            barGradient: "linear-gradient(90deg, #6b7280 0%, #9ca3af 100%)",
+            tagColorClass: "text-slate-300",
+            footerAccentClass: "text-slate-300",
+            isRoyalGold: false,
+            isZeroBillFallback: false,
+          };
+        }
+
+        if (paidAmount > totalBill) {
+          const extraAmount = Math.round((paidAmount - totalBill) * 100) / 100;
+          const displayPercent = Math.max(101, Math.round(rawPercent));
+          const advancePercent = Math.max(1, displayPercent - 100);
+          return {
+            stage: 5,
+            totalBill,
+            paidAmount,
+            extraAmount,
+            rawPercent,
+            displayPercent,
+            barPercent: 100,
+            advancePercent,
+            pillLabel: "Royal Gold Bloom",
+            stageTag: "OVERPAID / ADVANCE",
+            headline: `${displayPercent}% Bloomed — Royal Advance Paid!`,
+            subtext: `You paid ${paidFmt} of ${totalFmt} (+${formatRoseINR(extraAmount)} Advance). Extra amount credited to next month!`,
+            accentColor: "#f59e0b",
+            barGradient: "linear-gradient(90deg, #d97706 0%, #f59e0b 55%, #fde047 100%)",
+            tagColorClass: "text-amber-300",
+            footerAccentClass: "text-amber-300",
+            isRoyalGold: true,
+            isZeroBillFallback: false,
+          };
+        }
+
+        if (paidAmount === totalBill || rawPercent >= 100) {
+          return {
+            stage: 4,
+            totalBill,
+            paidAmount,
+            extraAmount: 0,
+            rawPercent: 100,
+            displayPercent: 100,
+            barPercent: 100,
+            advancePercent: 0,
+            pillLabel: "Fully Bloomed!",
+            stageTag: "FULLY PAID",
+            headline: "100% Bloomed — Rent Fully Paid!",
+            subtext: `You paid ${paidFmt} of ${totalFmt}. Your rose is fully bloomed & healthy! Thank you.`,
+            accentColor: "#10b981",
+            barGradient: "linear-gradient(90deg, #059669 0%, #10b981 55%, #34d399 100%)",
+            tagColorClass: "text-emerald-300",
+            footerAccentClass: "text-emerald-300",
+            isRoyalGold: false,
+            isZeroBillFallback: false,
+          };
+        }
+
+        if (rawPercent < 50) {
+          const displayPercent = Math.min(49, Math.max(1, Math.round(rawPercent)));
+          return {
+            stage: 2,
+            totalBill,
+            paidAmount,
+            extraAmount: 0,
+            rawPercent,
+            displayPercent,
+            barPercent: displayPercent,
+            advancePercent: 0,
+            pillLabel: "Budding",
+            stageTag: "PARTIAL PAYMENT",
+            headline: `${displayPercent}% Bloomed — Budding Rose`,
+            subtext: `You paid ${paidFmt} of ${totalFmt}. Budding — first payment made!`,
+            accentColor: "#f472b6",
+            barGradient: "linear-gradient(90deg, #ec4899 0%, #f472b6 60%, #f9a8d4 100%)",
+            tagColorClass: "text-pink-300",
+            footerAccentClass: "text-pink-300",
+            isRoyalGold: false,
+            isZeroBillFallback: false,
+          };
+        }
+
+        const displayPercent = Math.min(99, Math.max(50, Math.round(rawPercent)));
+        return {
+          stage: 3,
+          totalBill,
+          paidAmount,
+          extraAmount: 0,
+          rawPercent,
+          displayPercent,
+          barPercent: displayPercent,
+          advancePercent: 0,
+          pillLabel: "Half-Bloomed",
+          stageTag: "OVER HALF PAID",
+          headline: `${displayPercent}% Bloomed — Almost There!`,
+          subtext: `You paid ${paidFmt} of ${totalFmt}. Half-bloomed — almost there!`,
+          accentColor: "#e11d48",
+          barGradient: "linear-gradient(90deg, #be123c 0%, #e11d48 55%, #fb7185 100%)",
+          tagColorClass: "text-rose-300",
+          footerAccentClass: "text-rose-300",
+          isRoyalGold: false,
+          isZeroBillFallback: false,
+        };
+      }
+
+      function renderPaymentRoseSvg(stage, uidPrefix = "rose") {
+        const id = (name) => `${uidPrefix}_${name}_${stage}`;
+
+        if (stage === 1) {
+          return `
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 112" class="h-20 w-20 sm:h-24 sm:w-24 kh-rose-svg kh-rose-stage-1" role="img" aria-label="Wilted rose illustration">
+              <defs>
+                <linearGradient id="${id("stem")}" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#8b8378"/>
+                  <stop offset="100%" stop-color="#57534e"/>
+                </linearGradient>
+                <linearGradient id="${id("petal")}" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#b8b2aa"/>
+                  <stop offset="55%" stop-color="#9ca3af"/>
+                  <stop offset="100%" stop-color="#6b6560"/>
+                </linearGradient>
+                <linearGradient id="${id("petalDark")}" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#78716c"/>
+                  <stop offset="100%" stop-color="#44403c"/>
+                </linearGradient>
+                <linearGradient id="${id("leaf")}" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#8c8376"/>
+                  <stop offset="100%" stop-color="#57534e"/>
+                </linearGradient>
+              </defs>
+              <path d="M52 104 C50 82, 46 58, 52 38 C56 26, 68 24, 72 34" fill="none" stroke="url(#${id("stem")})" stroke-width="4.2" stroke-linecap="round"/>
+              <path d="M49 66 C34 62, 22 72, 18 86 C29 85, 42 78, 49 66 Z" fill="url(#${id("leaf")})" stroke="#44403c" stroke-width="0.9"/>
+              <path d="M47 67 C36 72, 28 78, 21 84" fill="none" stroke="#a8a29e" stroke-width="0.8" opacity="0.5"/>
+              <path d="M51 74 C63 72, 74 82, 75 94 C64 92, 54 84, 51 74 Z" fill="url(#${id("leaf")})" stroke="#44403c" stroke-width="0.9"/>
+              <g transform="translate(73 42) rotate(26)">
+                <g class="kh-rose-head-droop">
+                <path d="M-8 -10 C-4 -16, 4 -16, 8 -10 L4 -2 L-4 -2 Z" fill="#6b6560"/>
+                <path d="M-10 -8 C-14 -2, -12 5, -7 7" fill="none" stroke="#57534e" stroke-width="2" stroke-linecap="round"/>
+                <path d="M10 -8 C14 -2, 12 5, 7 7" fill="none" stroke="#57534e" stroke-width="2" stroke-linecap="round"/>
+                <path d="M-12 -5 C-20 4, -18 18, -8 22 C-4 14, -4 3, -7 -5 Z" fill="url(#${id("petalDark")})" stroke="#44403c" stroke-width="0.8"/>
+                <path d="M12 -5 C20 4, 18 18, 8 22 C4 14, 4 3, 7 -5 Z" fill="url(#${id("petalDark")})" stroke="#44403c" stroke-width="0.8"/>
+                <path d="M-9 -6 C-13 5, -9 20, 0 24 C9 20, 13 5, 9 -6 Z" fill="url(#${id("petal")})" stroke="#52525b" stroke-width="0.9"/>
+                <path d="M-5 -4 C-7 5, -4 14, 0 18 C4 14, 7 5, 5 -4 Z" fill="#a8a29e" opacity="0.85"/>
+                <path d="M-2 2 C0 8, 2 12, 0 16" fill="none" stroke="#57534e" stroke-width="1"/>
+                </g>
+              </g>
+              <ellipse cx="34" cy="99" rx="5.5" ry="2.4" transform="rotate(-14 34 99)" fill="#78716c" opacity="0.7"/>
+            </svg>
+          `;
+        }
+
+        if (stage === 2) {
+          return `
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 112" class="h-20 w-20 sm:h-24 sm:w-24 kh-rose-svg kh-rose-stage-2" role="img" aria-label="Budding pink rose illustration">
+              <defs>
+                <radialGradient id="${id("glow")}" cx="50%" cy="40%" r="48%">
+                  <stop offset="0%" stop-color="#f472b6" stop-opacity="0.28"/>
+                  <stop offset="100%" stop-color="#f472b6" stop-opacity="0"/>
+                </radialGradient>
+                <linearGradient id="${id("stem")}" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#4ade80"/>
+                  <stop offset="100%" stop-color="#15803d"/>
+                </linearGradient>
+                <linearGradient id="${id("budOuter")}" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#fbcfe8"/>
+                  <stop offset="50%" stop-color="#f472b6"/>
+                  <stop offset="100%" stop-color="#db2777"/>
+                </linearGradient>
+                <linearGradient id="${id("budInner")}" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#fdf2f8"/>
+                  <stop offset="100%" stop-color="#f472b6"/>
+                </linearGradient>
+                <linearGradient id="${id("leaf")}" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#4ade80"/>
+                  <stop offset="100%" stop-color="#166534"/>
+                </linearGradient>
+              </defs>
+              <circle cx="56" cy="46" r="40" fill="url(#${id("glow")})"/>
+              <path d="M56 104 C56 85, 57 68, 56 50" fill="none" stroke="url(#${id("stem")})" stroke-width="4.2" stroke-linecap="round"/>
+              <path d="M55 78 C40 73, 27 65, 22 54 C35 55, 48 63, 55 78 Z" fill="url(#${id("leaf")})" stroke="#14532d" stroke-width="0.9"/>
+              <path d="M54 77 C42 70, 32 63, 25 56" fill="none" stroke="#bbf7d0" stroke-width="0.9" opacity="0.65"/>
+              <path d="M57 84 C72 80, 84 72, 90 61 C76 62, 64 70, 57 84 Z" fill="url(#${id("leaf")})" stroke="#14532d" stroke-width="0.9"/>
+              <path d="M58 83 C70 76, 79 69, 86 63" fill="none" stroke="#bbf7d0" stroke-width="0.9" opacity="0.65"/>
+              <g transform="translate(56 42)">
+                <g class="kh-rose-bloom-group">
+                <path d="M0 -24 C10 -18, 15 -4, 12 10 C6 15, -6 15, -12 10 C-15 -4, -10 -18, 0 -24 Z" fill="url(#${id("budOuter")})" stroke="#be185d" stroke-width="0.8"/>
+                <path d="M-2 -22 C-11 -14, -12 1, -4 11 C2 6, 4 -10, -2 -22 Z" fill="url(#${id("budInner")})" opacity="0.92"/>
+                <path d="M4 -20 C12 -11, 12 2, 4 11 C-2 5, -3 -9, 4 -20 Z" fill="url(#${id("budOuter")})" opacity="0.9"/>
+                <path d="M-4 -14 C0 -19, 6 -16, 4 -10 C2 -6, -3 -7, -2 -11" fill="none" stroke="#9d174d" stroke-width="1.2" stroke-linecap="round"/>
+                <path d="M-11 8 C-7 16, 7 16, 11 8 C6 11, -6 11, -11 8 Z" fill="#15803d"/>
+                <path d="M-9 10 C-15 3, -15 -5, -11 -10 C-11 -2, -8 4, -4 9 Z" fill="#22c55e" stroke="#14532d" stroke-width="0.7"/>
+                <path d="M9 10 C15 3, 15 -5, 11 -10 C11 -2, 8 4, 4 9 Z" fill="#22c55e" stroke="#14532d" stroke-width="0.7"/>
+                <path d="M0 14 C-4 10, -4 4, 0 1 C4 4, 4 10, 0 14 Z" fill="#16a34a"/>
+                </g>
+              </g>
+            </svg>
+          `;
+        }
+
+        if (stage === 3) {
+          return `
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 112" class="h-20 w-20 sm:h-24 sm:w-24 kh-rose-svg kh-rose-stage-3" role="img" aria-label="Half-bloomed rose-pink flower illustration">
+              <defs>
+                <radialGradient id="${id("glow")}" cx="50%" cy="42%" r="48%">
+                  <stop offset="0%" stop-color="#fb7185" stop-opacity="0.34"/>
+                  <stop offset="100%" stop-color="#e11d48" stop-opacity="0"/>
+                </radialGradient>
+                <linearGradient id="${id("stem")}" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#34d399"/>
+                  <stop offset="100%" stop-color="#047857"/>
+                </linearGradient>
+                <linearGradient id="${id("outer")}" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#fda4af"/>
+                  <stop offset="50%" stop-color="#e11d48"/>
+                  <stop offset="100%" stop-color="#9f1239"/>
+                </linearGradient>
+                <linearGradient id="${id("mid")}" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#fecdd3"/>
+                  <stop offset="45%" stop-color="#f43f5e"/>
+                  <stop offset="100%" stop-color="#be123c"/>
+                </linearGradient>
+                <linearGradient id="${id("leaf")}" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#34d399"/>
+                  <stop offset="100%" stop-color="#065f46"/>
+                </linearGradient>
+              </defs>
+              <circle cx="56" cy="46" r="42" fill="url(#${id("glow")})"/>
+              <path d="M56 105 L56 62" stroke="url(#${id("stem")})" stroke-width="4.2" stroke-linecap="round"/>
+              <path d="M55 82 C38 78, 22 69, 17 57 C32 57, 46 66, 55 82 Z" fill="url(#${id("leaf")})" stroke="#064e3b" stroke-width="0.9"/>
+              <path d="M54 81 C41 73, 30 66, 20 59" fill="none" stroke="#a7f3d0" stroke-width="0.9" opacity="0.6"/>
+              <path d="M57 86 C74 82, 89 72, 95 60 C80 60, 66 69, 57 86 Z" fill="url(#${id("leaf")})" stroke="#064e3b" stroke-width="0.9"/>
+              <path d="M58 85 C71 77, 82 70, 91 62" fill="none" stroke="#a7f3d0" stroke-width="0.9" opacity="0.6"/>
+              <g transform="translate(56 45)">
+                <g class="kh-rose-bloom-group">
+                <path d="M-24 -6 C-28 -18, -14 -28, 0 -24 C14 -28, 28 -18, 24 -6 C27 8, 15 19, 0 18 C-15 19, -27 8, -24 -6 Z" fill="url(#${id("outer")})" stroke="#881337" stroke-width="0.8"/>
+                <path d="M-22 0 C-24 -12, -13 -20, -2 -14 C-4 2, -10 14, -22 0 Z" fill="url(#${id("mid")})" stroke="#9f1239" stroke-width="0.7"/>
+                <path d="M22 0 C24 -12, 13 -20, 2 -14 C4 2, 10 14, 22 0 Z" fill="url(#${id("mid")})" stroke="#9f1239" stroke-width="0.7"/>
+                <path d="M-16 4 C-14 -10, -4 -18, 0 -18 C4 -18, 14 -10, 16 4 C10 16, -10 16, -16 4 Z" fill="url(#${id("mid")})" stroke="#9f1239" stroke-width="0.8"/>
+                <path d="M-10 -2 C-9 -12, 9 -12, 10 -2 C8 8, -8 8, -10 -2 Z" fill="#e11d48" stroke="#881337" stroke-width="0.7"/>
+                <path d="M-6 -4 C-3 -10, 6 -9, 6 -3 C6 3, -3 5, -5 0 C-6 -3, 0 -6, 2 -3 C3 -1, 0 1, -1 -1" fill="none" stroke="#ffe4e6" stroke-width="1.35" stroke-linecap="round" opacity="0.9"/>
+                <path d="M-12 14 C-5 20, 5 20, 12 14 C5 16, -5 16, -12 14 Z" fill="#10b981"/>
+                </g>
+              </g>
+            </svg>
+          `;
+        }
+
+        if (stage === 4) {
+          return `
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 112" class="h-20 w-20 sm:h-24 sm:w-24 kh-rose-svg kh-rose-stage-4" role="img" aria-label="Fully bloomed crimson red rose illustration">
+              <defs>
+                <radialGradient id="${id("glow")}" cx="50%" cy="48%" r="48%">
+                  <stop offset="0%" stop-color="#ef4444" stop-opacity="0.38"/>
+                  <stop offset="60%" stop-color="#10b981" stop-opacity="0.16"/>
+                  <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+                </radialGradient>
+                <radialGradient id="${id("petalOut")}" cx="45%" cy="30%" r="70%">
+                  <stop offset="0%" stop-color="#f87171"/>
+                  <stop offset="45%" stop-color="#dc2626"/>
+                  <stop offset="100%" stop-color="#7f1d1d"/>
+                </radialGradient>
+                <radialGradient id="${id("petalMid")}" cx="50%" cy="35%" r="65%">
+                  <stop offset="0%" stop-color="#fca5a5"/>
+                  <stop offset="40%" stop-color="#ef4444"/>
+                  <stop offset="100%" stop-color="#991b1b"/>
+                </radialGradient>
+                <linearGradient id="${id("leaf")}" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#34d399"/>
+                  <stop offset="55%" stop-color="#10b981"/>
+                  <stop offset="100%" stop-color="#065f46"/>
+                </linearGradient>
+              </defs>
+              <circle cx="56" cy="54" r="48" fill="url(#${id("glow")})"/>
+              <g>
+                <path d="M56 58 C34 58, 17 65, 11 78 C27 81, 45 74, 56 58 Z" fill="url(#${id("leaf")})" stroke="#064e3b" stroke-width="0.9"/>
+                <path d="M56 58 C78 58, 95 65, 101 78 C85 81, 67 74, 56 58 Z" fill="url(#${id("leaf")})" stroke="#064e3b" stroke-width="0.9"/>
+                <path d="M56 62 C44 76, 36 90, 38 102 C50 96, 56 80, 56 62 Z" fill="url(#${id("leaf")})" stroke="#064e3b" stroke-width="0.9"/>
+                <path d="M56 62 C68 76, 76 90, 74 102 C62 96, 56 80, 56 62 Z" fill="url(#${id("leaf")})" stroke="#064e3b" stroke-width="0.9"/>
+                <path d="M54 58 C36 42, 22 36, 12 41 C21 53, 37 59, 54 58 Z" fill="url(#${id("leaf")})" stroke="#064e3b" stroke-width="0.9"/>
+                <path d="M58 58 C76 42, 90 36, 100 41 C91 53, 75 59, 58 58 Z" fill="url(#${id("leaf")})" stroke="#064e3b" stroke-width="0.9"/>
+              </g>
+              <g transform="translate(56 51)">
+                <g class="kh-rose-bloom-group">
+                <path d="M0 -34 C14 -37, 26 -26, 26 -12 C37 -4, 36 14, 24 22 C20 34, 6 38, 0 32 C-6 38, -20 34, -24 22 C-36 14, -37 -4, -26 -12 C-26 -26, -14 -37, 0 -34 Z" fill="url(#${id("petalOut")})" stroke="#7f1d1d" stroke-width="0.9"/>
+                <path d="M-24 -8 C-26 -22, -10 -30, 0 -24 C10 -30, 26 -22, 24 -8 C31 4, 21 22, 9 24 C0 29, -9 24, -9 24 C-21 22, -31 4, -24 -8 Z" fill="url(#${id("petalMid")})" stroke="#7f1d1d" stroke-width="0.8"/>
+                <path d="M-18 -4 C-19 -17, -6 -22, 0 -17 C6 -22, 19 -17, 18 -4 C22 8, 12 19, 0 18 C-12 19, -22 8, -18 -4 Z" fill="url(#${id("petalOut")})" stroke="#991b1b" stroke-width="0.8"/>
+                <path d="M-12 -2 C-12 -13, 12 -13, 12 -2 C13 9, -13 9, -12 -2 Z" fill="url(#${id("petalMid")})" stroke="#7f1d1d" stroke-width="0.7"/>
+                <path d="M-8 -4 C-4 -11, 8 -10, 9 -2 C9 6, -4 9, -7 2 C-9 -4, 1 -8, 4 -3 C6 1, 0 4, -2 1 C-3 -1, 0 -3, 1 -1" fill="none" stroke="#fecaca" stroke-width="1.35" stroke-linecap="round" opacity="0.88"/>
+                <path d="M-20 -12 C-14 -19, -4 -21, 3 -19" fill="none" stroke="#fecaca" stroke-width="1" stroke-linecap="round" opacity="0.55"/>
+                <path d="M12 -18 C20 -14, 24 -5, 22 4" fill="none" stroke="#fecaca" stroke-width="1" stroke-linecap="round" opacity="0.5"/>
+                </g>
+              </g>
+              <g class="kh-rose-sparkle" fill="#fde68a">
+                <path d="M22 22 L23.4 25.6 L27 27 L23.4 28.4 L22 32 L20.6 28.4 L17 27 L20.6 25.6 Z" opacity="0.75"/>
+                <path d="M90 25 L91 27.6 L93.6 28.6 L91 29.6 L90 32.2 L89 29.6 L86.4 28.6 L89 27.6 Z" opacity="0.65"/>
+              </g>
+            </svg>
+          `;
+        }
+
+        return `
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 112" class="h-20 w-20 sm:h-24 sm:w-24 kh-rose-svg kh-rose-stage-5" role="img" aria-label="Royal golden-edged crimson rose illustration">
+            <defs>
+              <radialGradient id="${id("goldHalo")}" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stop-color="#fde047" stop-opacity="0.52"/>
+                <stop offset="55%" stop-color="#f59e0b" stop-opacity="0.22"/>
+                <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+              </radialGradient>
+              <linearGradient id="${id("goldEdge")}" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#fef08a"/>
+                <stop offset="50%" stop-color="#f59e0b"/>
+                <stop offset="100%" stop-color="#fde047"/>
+              </linearGradient>
+              <radialGradient id="${id("royalOut")}" cx="45%" cy="32%" r="70%">
+                <stop offset="0%" stop-color="#ef4444"/>
+                <stop offset="55%" stop-color="#b91c1c"/>
+                <stop offset="100%" stop-color="#7f1d1d"/>
+              </radialGradient>
+              <radialGradient id="${id("royalMid")}" cx="50%" cy="35%" r="65%">
+                <stop offset="0%" stop-color="#f87171"/>
+                <stop offset="45%" stop-color="#dc2626"/>
+                <stop offset="100%" stop-color="#881337"/>
+              </radialGradient>
+              <linearGradient id="${id("leaf")}" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#4ade80"/>
+                <stop offset="55%" stop-color="#059669"/>
+                <stop offset="100%" stop-color="#064e3b"/>
+              </linearGradient>
+            </defs>
+            <circle cx="56" cy="54" r="50" fill="url(#${id("goldHalo")})"/>
+            <g>
+              <path d="M56 58 C34 58, 17 65, 11 78 C27 81, 45 74, 56 58 Z" fill="url(#${id("leaf")})" stroke="#fbbf24" stroke-width="0.85"/>
+              <path d="M56 58 C78 58, 95 65, 101 78 C85 81, 67 74, 56 58 Z" fill="url(#${id("leaf")})" stroke="#fbbf24" stroke-width="0.85"/>
+              <path d="M56 62 C44 76, 36 90, 38 102 C50 96, 56 80, 56 62 Z" fill="url(#${id("leaf")})" stroke="#fbbf24" stroke-width="0.85"/>
+              <path d="M56 62 C68 76, 76 90, 74 102 C62 96, 56 80, 56 62 Z" fill="url(#${id("leaf")})" stroke="#fbbf24" stroke-width="0.85"/>
+              <path d="M54 58 C36 42, 22 36, 12 41 C21 53, 37 59, 54 58 Z" fill="url(#${id("leaf")})" stroke="#fbbf24" stroke-width="0.85"/>
+              <path d="M58 58 C76 42, 90 36, 100 41 C91 53, 75 59, 58 58 Z" fill="url(#${id("leaf")})" stroke="#fbbf24" stroke-width="0.85"/>
+            </g>
+            <g transform="translate(56 51)">
+              <g class="kh-rose-bloom-group">
+              <path d="M0 -34 C14 -37, 26 -26, 26 -12 C37 -4, 36 14, 24 22 C20 34, 6 38, 0 32 C-6 38, -20 34, -24 22 C-36 14, -37 -4, -26 -12 C-26 -26, -14 -37, 0 -34 Z" fill="url(#${id("royalOut")})" stroke="url(#${id("goldEdge")})" stroke-width="1.6"/>
+              <path d="M-24 -8 C-26 -22, -10 -30, 0 -24 C10 -30, 26 -22, 24 -8 C31 4, 21 22, 9 24 C0 29, -9 24, -9 24 C-21 22, -31 4, -24 -8 Z" fill="url(#${id("royalMid")})" stroke="url(#${id("goldEdge")})" stroke-width="1.45"/>
+              <path d="M-18 -4 C-19 -17, -6 -22, 0 -17 C6 -22, 19 -17, 18 -4 C22 8, 12 19, 0 18 C-12 19, -22 8, -18 -4 Z" fill="url(#${id("royalOut")})" stroke="url(#${id("goldEdge")})" stroke-width="1.35"/>
+              <path d="M-12 -2 C-12 -13, 12 -13, 12 -2 C13 9, -13 9, -12 -2 Z" fill="url(#${id("royalMid")})" stroke="#fde047" stroke-width="1.2"/>
+              <path d="M-8 -4 C-4 -11, 8 -10, 9 -2 C9 6, -4 9, -7 2 C-9 -4, 1 -8, 4 -3 C6 1, 0 4, -2 1 C-3 -1, 0 -3, 1 -1" fill="none" stroke="#fef08a" stroke-width="1.5" stroke-linecap="round"/>
+              </g>
+            </g>
+            <g class="kh-rose-sparkle" fill="#fde047">
+              <path d="M18 18 L20 23 L25 25 L20 27 L18 32 L16 27 L11 25 L16 23 Z"/>
+              <path d="M93 17 L94.7 21.3 L99 23 L94.7 24.7 L93 29 L91.3 24.7 L87 23 L91.3 21.3 Z"/>
+              <path d="M95 82 L96.2 85 L99.2 86.2 L96.2 87.4 L95 90.4 L93.8 87.4 L90.8 86.2 L93.8 85 Z" opacity="0.9"/>
+              <circle cx="24" cy="88" r="2" fill="#fef08a" opacity="0.85"/>
+              <circle cx="56" cy="9" r="1.8" fill="#fef08a" opacity="0.9"/>
+              <circle cx="101" cy="52" r="1.6" fill="#fbbf24" opacity="0.85"/>
+            </g>
+          </svg>
+        `;
+      }
+
+      function renderPaymentRoseCardHtml(latestBill, uidPrefix = "rose") {
+        const rose = computePaymentRoseState(latestBill);
+        const svg = renderPaymentRoseSvg(rose.stage, uidPrefix);
+        const paidFmt = formatRoseINR(rose.paidAmount);
+        const totalFmt = formatRoseINR(rose.totalBill);
+
+        const cardSurfaceClass = rose.isRoyalGold
+          ? "kh-rose-card kh-rose-card-royal border border-amber-400/55 text-white"
+          : "kh-rose-card border border-white/15 text-white";
+
+        const pillClass = rose.isRoyalGold
+          ? "bg-amber-950/70 border border-amber-400/55 text-amber-200"
+          : "bg-slate-950/50 border border-white/15 text-slate-100";
+
+        const statusIcon =
+          rose.stage === 5
+            ? `<svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 shrink-0 text-amber-300" viewBox="0 0 24 24" fill="currentColor"><path d="m12 2 2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2Z"/></svg>`
+            : rose.stage === 4
+            ? `<svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 shrink-0 text-emerald-300" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm4.3 7.61-4.88 5.2a1 1 0 0 1-1.45.02l-2.28-2.28a1 1 0 1 1 1.42-1.42l1.55 1.56 4.18-4.45a1 1 0 0 1 1.46 1.37Z"/></svg>`
+            : `<svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 shrink-0 ${rose.footerAccentClass}" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>`;
+
+        const sparkleKickerIcon = `<svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 shrink-0 text-amber-300" viewBox="0 0 24 24" fill="currentColor"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>`;
+
+        return `
+          <div data-payment-rose-card="true" data-rose-stage="${rose.stage}" class="mt-4 rounded-2xl px-3.5 py-3.5 sm:px-5 sm:py-4 ${cardSurfaceClass}">
+            <div class="flex items-center gap-3 sm:gap-5">
+              <div class="shrink-0 flex flex-col items-center justify-center w-[84px] sm:w-[104px]">
+                <div class="flex items-center justify-center">${svg}</div>
+                <span class="mt-1 inline-flex items-center justify-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-[10px] font-semibold tracking-tight ${pillClass}">
+                  ${rose.pillLabel}
+                </span>
+              </div>
+
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5 text-[9.5px] sm:text-[11px] font-bold uppercase tracking-[0.07em] sm:tracking-[0.11em] whitespace-nowrap overflow-hidden">
+                  ${sparkleKickerIcon}
+                  <span class="text-teal-100/90 shrink-0">Your Payment Rose</span>
+                  <span class="text-white/35 shrink-0">&bull;</span>
+                  <span class="${rose.tagColorClass} truncate">${rose.stageTag}</span>
+                </div>
+
+                <h3 class="mt-1 font-display text-[15px] sm:text-lg font-bold leading-snug text-white">
+                  ${rose.headline}
+                </h3>
+
+                <p class="mt-0.5 text-[11px] sm:text-xs leading-relaxed text-teal-50/85">
+                  ${rose.subtext}
+                </p>
+
+                <div class="mt-2.5 h-2 w-full rounded-full bg-white/15 overflow-hidden" role="progressbar" aria-label="Rent payment bloom progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, rose.displayPercent)}">
+                  <div class="kh-rose-progress-bar h-full rounded-full" style="width: ${rose.barPercent}%; background: ${rose.barGradient};"></div>
+                </div>
+
+                <div class="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] font-medium tabular-nums">
+                  <span class="inline-flex items-center gap-1.5 min-w-0">
+                    ${statusIcon}
+                    <span class="font-semibold whitespace-nowrap ${rose.footerAccentClass}">${rose.displayPercent}% Paid</span>
+                    <span class="text-white/35">&bull;</span>
+                    <span class="font-mono text-teal-50/85 whitespace-nowrap">${paidFmt} / ${totalFmt}</span>
+                  </span>
+                  ${
+                    rose.stage === 5 && rose.advancePercent > 0
+                      ? `<span class="font-semibold text-amber-300 whitespace-nowrap">+${rose.advancePercent}% Advance Credit</span>`
+                      : ""
+                  }
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
 
       const formatINR = (val) => {
         const n = Number(val || 0);
