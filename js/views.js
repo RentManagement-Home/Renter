@@ -1,0 +1,1636 @@
+
+import { state } from "./state-router.js";
+import {
+  esc,
+  sanitizeChatKey,
+  formatINR,
+  formatMonthLabel,
+  formatBillMonthYear,
+  formatDateTimeIST,
+  formatTimeIST,
+  formatDateDividerIST,
+  buildUpiUri,
+  getInitials,
+} from "./utils.js";
+import {
+  normalizeDriveUrl,
+  getDriveImageFallbackUrls,
+} from "./api-drive.js";
+import { resolveMediaSlots } from "./firebase-sync.js";
+import {
+  countUnreadAdminMessages,
+  resolveChatBubbleContent,
+} from "./chat.js";
+import { renderPaymentRoseCardHtml } from "./payment-rose.js";
+
+/* ======================================================================
+ * BRANDING & LOGIN VIEW
+ * ==================================================================== */
+export function brandIconHtml(size = "md") {
+  const cls =
+    size === "lg"
+      ? "h-12 w-12 rounded-xl"
+      : size === "sm"
+      ? "h-8 w-8 rounded-lg"
+      : "h-10 w-10 rounded-xl";
+  if (state.branding.iconUrl) {
+    return `<div class="${cls} shrink-0 overflow-hidden border border-slate-200 bg-white flex items-center justify-center"><img src="${esc(state.branding.iconUrl)}" alt="KirayaHub Logo" class="h-full w-full object-cover" onerror="this.parentElement.innerHTML='🏠'" /></div>`;
+  }
+  return `<div class="${cls} shrink-0 bg-[#0F766E] text-white flex items-center justify-center shadow-xs"><svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div>`;
+}
+
+export function renderLogin() {
+  const brandKeyHouseSvg = (cls = "h-10 w-10") => `
+    <svg xmlns="http://www.w3.org/2000/svg" class="${cls}" viewBox="0 0 64 52" fill="none" aria-hidden="true">
+      <path d="M8 25L32 7L56 25" stroke="#9E2A2B" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M45 12V8.5H49.5V16" stroke="#9E2A2B" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="28" y="16" width="3.4" height="3.4" rx="0.6" fill="#9E2A2B"/>
+      <rect x="32.6" y="16" width="3.4" height="3.4" rx="0.6" fill="#9E2A2B"/>
+      <rect x="28" y="20.6" width="3.4" height="3.4" rx="0.6" fill="#9E2A2B"/>
+      <rect x="32.6" y="20.6" width="3.4" height="3.4" rx="0.6" fill="#9E2A2B"/>
+      <circle cx="19.5" cy="36.5" r="7.5" stroke="#285E6B" stroke-width="4"/>
+      <path d="M27 36.5H51.5" stroke="#285E6B" stroke-width="4" stroke-linecap="round"/>
+      <path d="M41.5 36.5V43.5M48.5 36.5V42" stroke="#285E6B" stroke-width="4" stroke-linecap="round"/>
+    </svg>
+  `;
+  const cardBadgeMark = state.branding.iconUrl
+    ? `<img src="${esc(state.branding.iconUrl)}" alt="KirayaHub Logo" class="h-full w-full object-cover rounded-lg" onerror="this.parentElement.innerHTML='${brandKeyHouseSvg("h-6 w-7").replace(/\s+/g, " ").replace(/'/g, "&#39;").replace(/"/g, "&quot;")}'" />`
+    : brandKeyHouseSvg("h-6 w-7");
+  const eyeSvg = state.showPass
+    ? `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>`
+    : `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>`;
+
+  return `
+    <div id="kh-login-screen" class="relative min-h-screen w-full overflow-x-hidden flex flex-col justify-between px-5 sm:px-8 lg:px-14 py-6 sm:py-8">
+      <div class="hidden lg:block h-2" aria-hidden="true"></div>
+
+      <main class="relative z-10 flex-1 flex items-center justify-center w-full max-w-[1120px] mx-auto py-3 sm:py-6">
+        <div class="w-full grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-14 items-center">
+          <!-- Brand + Hero Column (Centered stacked on Mobile, Left-aligned on Desktop) -->
+          <div class="lg:col-span-6 space-y-5 lg:space-y-6 text-center lg:text-left">
+            <header class="flex flex-col lg:flex-row items-center lg:items-center justify-center lg:justify-start gap-2.5 lg:gap-3.5">
+              <div class="shrink-0 flex items-center justify-center">
+                ${brandKeyHouseSvg("h-12 w-14 lg:h-11 lg:w-13")}
+              </div>
+              <div class="leading-none">
+                <div class="font-display text-[28px] lg:text-[31px] font-bold tracking-tight leading-none">
+                  <span class="kh-login-brand-dark">Kiraya</span><span class="kh-login-brand-accent">Hub</span>
+                </div>
+                <div class="kh-login-brand-sub text-[10.5px] lg:text-[11px] font-bold uppercase tracking-[0.22em] mt-1">RENTER PORTAL</div>
+              </div>
+            </header>
+
+            <h1 class="kh-login-heading font-display text-[22px] sm:text-[30px] lg:text-[40px] xl:text-[42px] font-bold tracking-[-0.025em] leading-[1.22] lg:leading-[1.15] max-w-[330px] sm:max-w-[520px] lg:max-w-[540px] mx-auto lg:mx-0" style="text-wrap: balance;">
+              Your tenancy, rent receipts, and meter records in one private space.
+            </h1>
+
+            <p class="kh-login-copy hidden lg:block text-[15.5px] leading-[1.65] max-w-[490px]">
+              Sign in with active Renter credentials issued by your Property Admin to view bills, pay via UPI, and submit meter readings.
+            </p>
+
+            <div class="hidden lg:flex flex-wrap items-center gap-3 pt-1">
+              <span class="kh-login-feature inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-[13px] font-medium whitespace-nowrap">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-[#0D9488] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+                Instant Receipts
+              </span>
+              <span class="kh-login-feature inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-[13px] font-medium whitespace-nowrap">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-slate-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>
+                UPI Payments
+              </span>
+              <span class="kh-login-feature inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-[13px] font-medium whitespace-nowrap">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-slate-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+                Meter Tracking
+              </span>
+            </div>
+          </div>
+
+          <!-- Right Column: Elevated White Renter Sign In Card -->
+          <div class="lg:col-span-6 flex justify-center lg:justify-end">
+            <div id="kh-login-card" class="rounded-[24px] p-6 sm:p-8 max-w-[440px] w-full">
+              <div class="flex items-center gap-3.5">
+                <div class="kh-login-card-badge h-11 w-11 rounded-xl flex items-center justify-center shrink-0 overflow-hidden p-1.5">
+                  ${cardBadgeMark}
+                </div>
+                <div>
+                  <h2 class="font-display text-[19px] sm:text-[21px] font-bold text-slate-900 leading-tight">Renter Sign In</h2>
+                  <p class="kh-login-muted text-[12.5px] mt-0.5">Active Renter accounts only</p>
+                </div>
+              </div>
+
+              ${
+                state.kickoutNotice
+                  ? `<div role="alert" class="mt-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-800 font-medium">${esc(state.kickoutNotice)}</div>`
+                  : ""
+              }
+              ${
+                state.loginError
+                  ? `<div role="alert" class="mt-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-800 font-medium">${esc(state.loginError)}</div>`
+                  : ""
+              }
+
+              <form id="login-form" class="mt-6 space-y-4">
+                <div>
+                  <label for="login-user" class="block text-[11px] font-bold uppercase tracking-[0.06em] text-slate-600 mb-1.5">Username or Unique ID</label>
+                  <div class="relative">
+                    <span class="pointer-events-none absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400">
+                      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                    </span>
+                    <input id="login-user" name="username" type="text" required autocomplete="username" placeholder="Enter username issued by Admin" class="w-full rounded-xl border bg-white pl-10 pr-3.5 py-3 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none transition" />
+                  </div>
+                </div>
+
+                <div>
+                  <label for="login-pass" class="block text-[11px] font-bold uppercase tracking-[0.06em] text-slate-600 mb-1.5">Password</label>
+                  <div class="relative">
+                    <input id="login-pass" name="password" type="${state.showPass ? "text" : "password"}" required autocomplete="current-password" placeholder="Enter your password" class="w-full rounded-xl border bg-white px-3.5 pr-11 py-3 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none transition" />
+                    <button type="button" id="toggle-login-pass" aria-label="${state.showPass ? "Hide password" : "Show password"}" aria-pressed="${state.showPass ? "true" : "false"}" class="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer focus:outline-none">
+                      ${eyeSvg}
+                    </button>
+                  </div>
+                  <div class="mt-2 flex justify-end">
+                    <button type="button" id="forgot-pass-help-btn" aria-expanded="${state.showForgotHelp ? "true" : "false"}" class="text-[12px] font-medium text-[#0F8A75] hover:text-[#0B6B5A] hover:underline cursor-pointer transition">
+                      Forgot Password? Contact Admin
+                    </button>
+                  </div>
+                  <div id="forgot-pass-help-slot">${
+                    state.showForgotHelp
+                      ? `<p class="mt-2 rounded-xl border border-teal-200 bg-teal-50/90 px-3 py-2 text-xs text-[#0f766e]">For account security, Renter passwords are reset directly by your Property Admin.</p>`
+                      : ""
+                  }</div>
+                </div>
+
+                <button type="submit" ${state.loginBusy ? "disabled" : ""} class="kh-login-cta w-full disabled:opacity-60 text-white font-semibold py-3.5 px-5 rounded-[14px] transition-all flex items-center justify-center gap-2 cursor-pointer text-[14.5px] mt-2">
+                  ${
+                    state.loginBusy
+                      ? "Verifying Account..."
+                      : `<span>Sign In to Renter Portal</span><svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>`
+                  }
+                </button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- Bottom Centered Footer -->
+      <footer class="kh-login-footer relative z-10 pt-4 pb-1 text-center text-[12px]">
+        <span>KirayaHub Tenant Services &bull; Protected by Unique ID Account Isolation</span>
+      </footer>
+    </div>
+  `;
+}
+
+/* ======================================================================
+ * ACTIVE TAB CONTENT VIEWS
+ * ==================================================================== */
+export function renderActiveTab() {
+  const s = state.session;
+  const latest = state.bills[0] || null;
+  const propName = latest?.propertyName || state.property?.name || state.flat?.propertyName || s.assignedProperty || "Assigned Property";
+  const flatName = latest?.flatName || state.flat?.flatName || state.flat?.flatNumber || s.assignedFlat || "Assigned Flat";
+  const renterName = latest?.renterName || state.flat?.renterName || s.name || "Renter";
+  const unreadChat = countUnreadAdminMessages(state.chatMessages, s.uniqueId) || Number(state.chatRoom?.unreadCountByRole?.renter || 0);
+  const unreadNotifs = state.notifications.filter((n) => !state.readNotifIds.has(n.id)).length;
+
+  if (state.activeTab === "dashboard") {
+    const settled = latest
+      ? Number(latest.closingBalance || 0) <= 0 || ["paid", "settled"].includes(String(latest.status || "").toLowerCase())
+      : true;
+    const billingTitle = String(formatBillMonthYear(latest)).toUpperCase();
+    const dueDateStr = latest?.dueDate || latest?.billingDueDate || latest?.billingDate || "Auto-verified";
+    const slots = resolveMediaSlots();
+    const statusChip = latest
+      ? `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${settled ? "kh-badge-settled" : "kh-badge-due"}">${settled ? "✓ Settled" : "Due Pending"}</span>`
+      : `<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-white/15 text-white">Active Tenant</span>`;
+
+    const billingSummaryInner = !latest
+      ? `<div class="p-6 text-center text-sm text-slate-600">No monthly rent bill generated yet for <span class="font-mono font-semibold">${esc(s.uniqueId)}</span>.</div>`
+      : `
+        <div class="p-5 sm:p-6">
+          <div class="flex items-start justify-between gap-4">
+            <div>
+              <p class="text-[11px] font-bold uppercase tracking-[0.12em] text-slate-500">${esc(billingTitle)} BILLING</p>
+              <p class="mt-1 text-xs font-medium text-slate-500">Balance Due</p>
+              <p class="mt-0.5 font-display text-3xl sm:text-4xl font-bold tabular-nums ${settled ? "text-[#137333]" : "text-red-600"}">${formatINR(latest.closingBalance)}</p>
+            </div>
+            <div class="flex flex-col sm:flex-row items-end sm:items-center gap-2 shrink-0">
+              ${!settled ? `<button type="button" data-tab="payment" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold transition cursor-pointer">Pay Now</button>` : ""}
+              <button type="button" data-open-receipt="${esc(latest.id)}" class="px-4 py-2.5 rounded-xl bg-[#0F4C4C] hover:bg-[#0b3939] text-white text-xs sm:text-sm font-semibold transition cursor-pointer"><span class="hidden lg:inline">View Latest Receipt</span><span class="lg:hidden">View Receipt</span></button>
+            </div>
+          </div>
+          <div class="mt-5 grid grid-cols-2 gap-3">
+            <div class="rounded-xl bg-[#F3F6F8] px-4 py-3 border border-slate-200/70">
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Total Bill</p>
+              <p class="mt-0.5 font-mono text-base sm:text-lg font-bold text-slate-900 tabular-nums">${formatINR(latest.grandTotalBilled)}</p>
+            </div>
+            <div class="rounded-xl bg-[#F3F6F8] px-4 py-3 border border-slate-200/70">
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Paid</p>
+              <p class="mt-0.5 font-mono text-base sm:text-lg font-bold text-[#137333] tabular-nums">${formatINR(latest.totalAmountPaid)}</p>
+            </div>
+          </div>
+        </div>
+      `;
+
+    const meterBadge = (sl) => {
+      if (!sl) return `<span class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-500">N/A</span>`;
+      if (sl.uploaded) return `<span class="px-2.5 py-1 rounded-full text-[11px] font-semibold kh-badge-settled">Submitted</span>`;
+      if (sl.recapture) return `<span class="px-2.5 py-1 rounded-full text-[11px] font-semibold kh-badge-due">Recapture</span>`;
+      if (sl.canUpload) return `<span class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-teal-50 text-[#0F4C4C] border border-teal-200">Ready</span>`;
+      return `<span class="px-2.5 py-1 rounded-full text-[11px] font-semibold kh-badge-pending">Waiting</span>`;
+    };
+    const elecSlot = slots.find((x) => x.key === "electricity");
+    const waterSlot = slots.find((x) => x.key === "water");
+    const pngSlot = slots.find((x) => x.key === "png");
+
+    const breakdownRows = latest
+      ? [
+          {
+            title: "Base Rent",
+            sub: "Monthly rent amount",
+            amount: formatINR(latest.baseRent),
+            iconBg: "bg-blue-50 text-blue-600",
+            icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`,
+          },
+          {
+            title: "Electricity",
+            sub: `${latest.electricity?.prevReading || 0} → ${latest.electricity?.currentReading || 0} units · ${latest.electricity?.units || 0} u consumed`,
+            amount: formatINR(latest.electricity?.charge),
+            iconBg: "bg-amber-50 text-amber-500",
+            icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>`,
+          },
+          {
+            title: "Water",
+            sub: "Fixed flat-rate / standard charge",
+            amount: formatINR(latest.water?.charge),
+            iconBg: "bg-cyan-50 text-cyan-600",
+            icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/></svg>`,
+          },
+          {
+            title: "PNG Gas",
+            sub: `${latest.pngGas?.prevReading || 0} → ${latest.pngGas?.currentReading || 0} units · ${latest.pngGas?.units || 0} u consumed`,
+            amount: formatINR(latest.pngGas?.charge),
+            iconBg: "bg-orange-50 text-orange-500",
+            icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>`,
+          },
+        ]
+      : [];
+
+    return `
+      <div class="space-y-6">
+        <!-- MOBILE HOME HERO (Curved #0F4C4C header + Payment Rose Card + Overlapping Billing Card) -->
+        <div class="lg:hidden -mx-4 -mt-5">
+          <div class="kh-hero-teal text-white px-4 pt-4 pb-20 rounded-b-[28px] shadow-md">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <button type="button" data-action="toggle-mobile-menu" aria-label="Open menu" class="h-10 w-10 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center shrink-0 cursor-pointer">
+                  <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
+                </button>
+                <span class="font-display text-lg font-bold tracking-tight truncate">KirayaHub</span>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" data-action="open-notifs" aria-label="Notices" class="relative h-9 w-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer">
+                  <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+                  ${unreadNotifs ? `<span class="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-amber-400"></span>` : ""}
+                </button>
+                <button type="button" data-action="open-contact" aria-label="Contact Landlord" class="h-9 w-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer">
+                  <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+                </button>
+                <button type="button" data-action="open-chat" aria-label="Admin Chat" class="relative h-9 w-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer">
+                  <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>
+                  ${unreadChat ? `<span class="absolute top-1 right-1 h-2 w-2 rounded-full bg-rose-400"></span>` : ""}
+                </button>
+                <button type="button" data-tab="profile" aria-label="My Profile" class="h-9 w-9 rounded-full bg-white text-[#0F4C4C] font-display font-bold text-xs flex items-center justify-center shadow-xs cursor-pointer">${esc(getInitials(renterName))}</button>
+              </div>
+            </div>
+
+            <div class="mt-5 flex items-end justify-between gap-3">
+              <div class="min-w-0">
+                <p class="text-xs font-medium text-teal-100/80">Welcome back,</p>
+                <div class="mt-0.5 flex items-center gap-1.5">
+                  <h2 class="font-display text-2xl font-bold text-white truncate">${esc(renterName)}</h2>
+                  <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-emerald-300 shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm4.3 7.61-4.88 5.2a1 1 0 0 1-1.45.02l-2.28-2.28a1 1 0 1 1 1.42-1.42l1.55 1.56 4.18-4.45a1 1 0 0 1 1.46 1.37Z"/></svg>
+                </div>
+                <p class="mt-1 text-xs font-medium text-teal-100/85 truncate">${esc(propName)} &middot; ${esc(flatName)}</p>
+              </div>
+              ${statusChip}
+            </div>
+
+            ${renderPaymentRoseCardHtml(latest, "mob_rose")}
+          </div>
+
+          <div class="px-4 -mt-14">
+            <section class="kh-card bg-white border border-slate-200/80 overflow-hidden">
+              ${state.loadingWorkspace ? `<div class="p-8 text-center text-sm text-slate-500">Syncing your latest billing statement...</div>` : billingSummaryInner}
+            </section>
+            <div class="mt-3 flex items-center justify-between gap-2 px-1">
+              <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-slate-200 text-[11px] font-medium text-slate-600 shadow-xs">
+                Due Date: ${esc(dueDateStr)} &middot; Auto-verified
+              </span>
+              <button type="button" data-action="refresh-ws" class="px-3 py-1.5 rounded-full bg-white border border-slate-200 text-[11px] font-semibold text-[#0F4C4C] cursor-pointer">Refresh</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- DESKTOP HOME LAYOUT (2/3 Teal Banner + Payment Rose + Billing Card | 1/3 Meter Verification Status) -->
+        <div class="hidden lg:grid lg:grid-cols-12 gap-6 items-stretch">
+          <div class="lg:col-span-8 flex flex-col">
+            <section class="kh-card bg-white border border-slate-200/80 overflow-hidden flex-1 flex flex-col">
+              <div class="kh-hero-teal text-white px-6 py-5">
+                <div class="flex items-center justify-between gap-4">
+                  <div>
+                    <p class="text-xs font-medium text-teal-100/80">Tenant Statement</p>
+                    <div class="mt-0.5 flex items-center gap-2">
+                      <h2 class="font-display text-2xl font-bold">${esc(renterName)}</h2>
+                      <span class="font-mono text-xs bg-white/15 px-2.5 py-0.5 rounded-full">${esc(s.uniqueId)}</span>
+                    </div>
+                    <p class="mt-1 text-xs text-teal-100/85">${esc(propName)} &middot; ${esc(flatName)} &middot; Due Date: ${esc(dueDateStr)}</p>
+                  </div>
+                  <div class="flex items-center gap-2.5 shrink-0">
+                    ${statusChip}
+                    <button type="button" data-action="refresh-ws" class="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer transition">Refresh</button>
+                  </div>
+                </div>
+                ${renderPaymentRoseCardHtml(latest, "desk_rose")}
+              </div>
+              <div class="flex-1 flex flex-col justify-center">
+                ${state.loadingWorkspace ? `<div class="p-8 text-center text-sm text-slate-500">Syncing your latest billing statement...</div>` : billingSummaryInner}
+              </div>
+            </section>
+          </div>
+
+          <div class="lg:col-span-4 flex flex-col">
+            <section class="kh-card bg-white border border-slate-200/80 p-5 flex-1 flex flex-col justify-between">
+              <div>
+                <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                  <div>
+                    <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Meter Verification</p>
+                    <h3 class="font-display text-base font-bold text-slate-900 mt-0.5">${esc(formatMonthLabel(state.monthKey))}</h3>
+                  </div>
+                  <button type="button" data-tab="upload-photo" class="text-xs font-semibold text-[#0F4C4C] hover:underline cursor-pointer">Open &rarr;</button>
+                </div>
+                <div class="mt-4 space-y-3">
+                  <div class="flex items-center justify-between gap-3 rounded-xl bg-[#F3F6F8] px-3.5 py-2.5">
+                    <div class="flex items-center gap-2.5">
+                      <span class="h-8 w-8 rounded-full bg-amber-50 text-amber-500 flex items-center justify-center shrink-0">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>
+                      </span>
+                      <span class="text-sm font-semibold text-slate-800">Electricity</span>
+                    </div>
+                    ${meterBadge(elecSlot)}
+                  </div>
+                  <div class="flex items-center justify-between gap-3 rounded-xl bg-[#F3F6F8] px-3.5 py-2.5">
+                    <div class="flex items-center gap-2.5">
+                      <span class="h-8 w-8 rounded-full bg-cyan-50 text-cyan-600 flex items-center justify-center shrink-0">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/></svg>
+                      </span>
+                      <span class="text-sm font-semibold text-slate-800">Water</span>
+                    </div>
+                    ${meterBadge(waterSlot)}
+                  </div>
+                  <div class="flex items-center justify-between gap-3 rounded-xl bg-[#F3F6F8] px-3.5 py-2.5">
+                    <div class="flex items-center gap-2.5">
+                      <span class="h-8 w-8 rounded-full bg-orange-50 text-orange-500 flex items-center justify-center shrink-0">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
+                      </span>
+                      <span class="text-sm font-semibold text-slate-800">PNG Gas</span>
+                    </div>
+                    ${meterBadge(pngSlot)}
+                  </div>
+                </div>
+              </div>
+              <button type="button" data-tab="upload-photo" class="mt-4 w-full rounded-xl border border-[#0F4C4C]/25 bg-[#F3F6F8] hover:bg-slate-200/70 text-[#0F4C4C] text-xs font-semibold py-2.5 transition cursor-pointer">
+                Manage Meter Photos
+              </button>
+            </section>
+          </div>
+        </div>
+
+        <!-- MONTHLY BREAKDOWN (Mobile & Desktop) -->
+        ${
+          latest
+            ? `
+          <section class="space-y-3">
+            <div class="flex items-center justify-between px-1">
+              <h3 class="font-display text-base sm:text-lg font-bold text-slate-900">Monthly Breakdown</h3>
+              <span class="font-mono text-xs text-slate-500">${esc(latest.billingDate || latest.billingMonth || "")}</span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              ${breakdownRows
+                .map(
+                  (r) => `
+                <div class="kh-card bg-white border border-slate-200/80 px-4 py-3.5 flex items-center justify-between gap-3">
+                  <div class="flex items-center gap-3.5 min-w-0">
+                    <span class="h-11 w-11 rounded-full ${r.iconBg} flex items-center justify-center shrink-0">${r.icon}</span>
+                    <div class="min-w-0">
+                      <p class="font-display text-sm font-bold text-slate-900 truncate">${esc(r.title)}</p>
+                      <p class="text-xs text-slate-500 truncate mt-0.5">${esc(r.sub)}</p>
+                    </div>
+                  </div>
+                  <span class="font-mono text-sm sm:text-base font-bold text-slate-900 tabular-nums shrink-0">${r.amount}</span>
+                </div>
+              `
+                )
+                .join("")}
+            </div>
+          </section>
+        `
+            : ""
+        }
+      </div>
+    `;
+  }
+
+  if (state.activeTab === "upload-photo") {
+    const slots = resolveMediaSlots();
+    return `
+      <div class="space-y-6">
+        <section class="kh-card bg-white border border-slate-200/80 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p class="text-[11px] font-bold uppercase tracking-wider text-[#0F4C4C]">Meter Verification Cycle</p>
+            <h2 class="font-display text-xl font-bold text-slate-900 mt-0.5">${esc(formatMonthLabel(state.monthKey))} Cycle</h2>
+            <p class="mt-1 text-sm text-slate-600">Photos are compressed, stamped with <span class="font-mono font-semibold text-slate-800">${esc(s.uniqueId)}</span> &amp; IST time, saved securely, and locked after submission.</p>
+          </div>
+          <span class="inline-flex w-fit items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-[#F3F6F8] text-slate-700 border border-slate-200 shrink-0">${slots.filter((x) => x.uploaded).length}/${slots.length} Submitted</span>
+        </section>
+        ${
+          !slots.length
+            ? `<div class="kh-card bg-white border border-slate-200/80 p-8 text-center text-sm text-slate-600">All meter slots are currently marked N/A by your Admin.</div>`
+            : `<div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+              ${slots
+                .map(
+                  (sl) => `
+                <article class="kh-card bg-white border border-slate-200/80 flex flex-col overflow-hidden">
+                  <div class="px-5 py-4 border-b border-slate-100 flex items-start justify-between gap-2">
+                    <div>
+                      <h3 class="font-display text-sm font-bold text-slate-900">${esc(sl.title)}</h3>
+                      <p class="text-xs text-slate-500 mt-0.5">${esc(sl.sub)}</p>
+                    </div>
+                    ${
+                      sl.uploaded
+                        ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold kh-badge-settled shrink-0">Submitted</span>`
+                        : sl.waiting
+                        ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold kh-badge-pending shrink-0">Waiting</span>`
+                        : sl.recapture
+                        ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold kh-badge-due shrink-0">Recapture</span>`
+                        : `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold kh-badge-settled shrink-0">Ready to Upload</span>`
+                    }
+                  </div>
+                  <div class="p-5 flex-1 flex flex-col justify-between gap-4">
+                    ${
+                      sl.uploaded
+                        ? `
+                      <button type="button" data-zoom-src="${esc(sl.imageUrl)}" data-zoom-title="${esc(sl.title)}" class="aspect-[4/3] w-full rounded-xl overflow-hidden border border-slate-200 bg-slate-900 cursor-pointer"><img src="${esc(sl.imageUrl)}" alt="${esc(sl.title)}" class="h-full w-full object-cover" /></button>
+                      <p class="text-xs text-slate-500">Submitted &amp; locked (${esc(sl.uploadedAt)})</p>
+                    `
+                        : sl.waiting
+                        ? `
+                      <div class="flex-1 rounded-xl border-2 border-dashed border-slate-200 bg-[#F3F6F8] p-6 flex flex-col items-center justify-center text-center gap-2">
+                        <span class="text-xs font-semibold text-slate-700">Waiting for Admin Request</span>
+                        <p class="text-xs text-slate-500">Locked until Admin opens meter photo collection for ${esc(s.uniqueId)}.</p>
+                      </div>
+                    `
+                        : `
+                      ${sl.reason ? `<p class="text-xs bg-amber-50 border border-amber-200 rounded-xl p-2.5 text-amber-900"><strong>Reason:</strong> ${esc(sl.reason)}</p>` : ""}
+                      <div class="flex-1 rounded-xl border-2 border-dashed border-[#0F4C4C]/30 bg-[#F3F6F8] p-5 flex flex-col items-center justify-center text-center gap-3">
+                        <input type="file" accept="image/*" capture="environment" data-meter-input="${sl.key}" class="hidden" />
+                        <p class="text-xs text-slate-600">Take a clear, well-lit photo of your meter dial.</p>
+                        <button type="button" data-trigger-meter="${sl.key}" ${state.uploadingSlot === sl.key ? "disabled" : ""} class="w-full rounded-xl bg-[#0F4C4C] hover:bg-[#0b3939] disabled:opacity-60 text-white text-sm font-semibold py-2.5 px-4 cursor-pointer transition">
+                          ${state.uploadingSlot === sl.key ? "Uploading..." : sl.recapture ? "Recapture Live Photo" : "Capture Live Meter Photo"}
+                        </button>
+                      </div>
+                    `
+                    }
+                    ${state.slotFeedback[sl.key] ? `<p class="text-xs text-slate-700 bg-[#F3F6F8] border border-slate-200 rounded-xl p-2.5">${esc(state.slotFeedback[sl.key])}</p>` : ""}
+                  </div>
+                </article>
+              `
+                )
+                .join("")}
+            </div>`
+        }
+      </div>
+    `;
+  }
+
+  if (state.activeTab === "payment") {
+    const upiId = latest?.upiId || state.property?.upiId || "";
+    const upiName = latest?.upiDisplayName || state.property?.upiDisplayName || propName;
+    const dueAmt = latest && Number(latest.closingBalance || 0) > 0 ? Number(latest.closingBalance) : Number(latest?.grandTotalBilled || state.flat?.rentAmount || 0);
+    const upiUri = buildUpiUri(upiId, upiName, dueAmt, `Rent ${latest?.billingMonth || ""} ${s.uniqueId}`);
+    return `
+      <div class="space-y-6">
+        <!-- Top Card: Official Rent UPI -->
+        <section class="kh-card bg-white border border-slate-200/80 p-5 sm:p-6 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p class="text-[11px] font-bold uppercase tracking-wider text-[#0F4C4C]">Official Rent UPI</p>
+              <h2 class="font-display text-lg font-bold text-slate-900 mt-0.5">${esc(upiName)}</h2>
+            </div>
+            ${
+              upiId
+                ? `<div class="flex flex-wrap items-center gap-2">
+                    <span class="font-mono text-xs sm:text-sm font-semibold bg-[#F3F6F8] border border-slate-200 px-3 py-2 rounded-xl text-slate-800">${esc(upiId)}</span>
+                    <button type="button" data-copy-upi="${esc(upiId)}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 cursor-pointer transition">Copy</button>
+                    <button type="button" data-action="toggle-qr" class="px-3.5 py-2 rounded-xl bg-[#0F4C4C] hover:bg-[#0b3939] text-white text-xs font-semibold cursor-pointer transition">${state.qrOpen ? "Hide QR" : "View QR"}</button>
+                  </div>`
+                : `<p class="text-sm text-slate-500">UPI details not configured yet.</p>`
+            }
+          </div>
+          ${
+            upiId && state.qrOpen
+              ? `
+            <div class="pt-3 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-5">
+              <div class="flex flex-col items-center rounded-2xl border border-slate-200 bg-[#F3F6F8] p-4">
+                <canvas id="upi-qr-canvas" data-upi-uri="${esc(upiUri)}"></canvas>
+                <p class="mt-2 font-mono text-xs font-semibold tabular-nums text-slate-700">Payable: ${formatINR(dueAmt)}</p>
+              </div>
+              <div class="flex-1 space-y-3 text-center sm:text-left">
+                <p class="text-sm text-slate-600">Scan with Google Pay, PhonePe, Paytm, or BHIM, then submit your 12–22 digit UTR below.</p>
+                <a href="${esc(upiUri)}" class="inline-flex justify-center rounded-xl bg-[#0F4C4C] hover:bg-[#0b3939] text-white text-sm font-semibold py-2.5 px-5 transition">Open UPI App (${formatINR(dueAmt)})</a>
+              </div>
+            </div>
+          `
+              : ""
+          }
+        </section>
+
+        <!-- Middle Card: Submit Payment Proof -->
+        <section class="kh-card bg-white border border-slate-200/80 p-5 sm:p-6">
+          <h2 class="font-display text-lg font-bold text-slate-900 pb-4 border-b border-slate-100">Submit Payment Proof</h2>
+          ${state.utrFeedback.error ? `<div class="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">${esc(state.utrFeedback.error)}</div>` : ""}
+          ${state.utrFeedback.success ? `<div class="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">${esc(state.utrFeedback.success)}</div>` : ""}
+          <form id="utr-form" class="mt-4 space-y-4">
+            <div>
+              <label for="utr-num" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">UTR / Transaction Number (12–22 digits)</label>
+              <input id="utr-num" type="text" maxlength="22" required placeholder="e.g. 634018294710" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 font-mono text-sm focus:border-[#0F4C4C] focus:outline-none focus:ring-2 focus:ring-[#0F4C4C]/15" />
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label for="utr-amt" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">Amount Paid (₹)</label>
+                <input id="utr-amt" type="number" min="1" step="any" required value="${dueAmt > 0 ? dueAmt : ""}" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 font-mono text-sm focus:border-[#0F4C4C] focus:outline-none focus:ring-2 focus:ring-[#0F4C4C]/15" />
+              </div>
+              <div>
+                <label for="utr-mode" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">Payment Mode</label>
+                <select id="utr-mode" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm bg-white focus:border-[#0F4C4C] focus:outline-none focus:ring-2 focus:ring-[#0F4C4C]/15">
+                  <option>UPI</option><option>GPay</option><option>PhonePe</option><option>Paytm</option><option>BHIM</option><option>Bank Transfer</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label for="utr-file" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">Upload Payment Screenshot</label>
+              <div class="rounded-xl border border-dashed border-slate-300 bg-[#F3F6F8] p-3.5">
+                <input id="utr-file" type="file" accept="image/*" required class="w-full text-sm text-slate-600" />
+              </div>
+            </div>
+            <button type="submit" ${state.utrFeedback.busy ? "disabled" : ""} class="w-full rounded-xl bg-[#0F4C4C] hover:bg-[#0b3939] disabled:opacity-60 text-white font-semibold text-sm py-3 px-4 cursor-pointer transition">
+              ${state.utrFeedback.busy ? "Uploading & Submitting..." : "Submit Payment & UTR"}
+            </button>
+          </form>
+        </section>
+
+        <!-- Bottom Card: Recent Submissions -->
+        <section class="kh-card bg-white border border-slate-200/80 overflow-hidden">
+          <div class="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+            <h3 class="font-display font-bold text-slate-900">Recent Submissions</h3>
+            <span class="font-mono text-xs text-slate-500">${state.myUtrs.length} records</span>
+          </div>
+          <div class="divide-y divide-slate-100">
+            ${
+              !state.myUtrs.length
+                ? `<div class="p-6 text-center text-sm text-slate-500">No UTR submissions yet.</div>`
+                : state.myUtrs
+                    .map((p) => {
+                      const st = String(p.status || "Pending").toLowerCase();
+                      const badge =
+                        st === "approved"
+                          ? "kh-badge-settled"
+                          : st === "rejected"
+                          ? "kh-badge-due"
+                          : "kh-badge-pending";
+                      return `
+                        <div class="px-5 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <div class="flex flex-wrap items-center gap-2">
+                              <span class="font-mono font-bold text-slate-900">${formatINR(p.amount)}</span>
+                              <span class="font-mono text-xs text-slate-600">UTR: ${esc(p.utrNumber)}</span>
+                              <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold ${badge}">${esc(p.status || "Pending")}</span>
+                            </div>
+                            <p class="text-xs text-slate-500 mt-1">${esc(p.billingMonth || "")} &middot; ${esc(p.paymentMode || "UPI")} &middot; ${esc(p.paymentDate || "")}</p>
+                            ${p.rejectionReason ? `<p class="mt-1.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1"><strong>Admin Rejection:</strong> ${esc(p.rejectionReason)}</p>` : ""}
+                          </div>
+                          ${p.proofUrl ? `<button type="button" data-zoom-src="${esc(normalizeDriveUrl(p.proofUrl))}" data-zoom-title="UTR ${esc(p.utrNumber)}" class="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-[#0F4C4C] cursor-pointer">View Proof</button>` : ""}
+                        </div>
+                      `;
+                    })
+                    .join("")
+            }
+          </div>
+        </section>
+      </div>
+    `;
+  }
+
+  if (state.activeTab === "receipt") {
+    return `
+      <section class="kh-card bg-white border border-slate-200/80 overflow-hidden">
+        <div class="px-5 sm:px-6 py-4 border-b border-slate-100 flex justify-between items-center">
+          <div>
+            <h2 class="font-display text-lg font-bold text-slate-900">Monthly Rent Receipts</h2>
+            <p class="text-xs text-slate-500">Chronological billing history for <span class="font-mono font-semibold">${esc(s.uniqueId)}</span></p>
+          </div>
+          <span class="font-mono text-xs text-slate-500 bg-[#F3F6F8] px-3 py-1 rounded-full">${state.bills.length} bills</span>
+        </div>
+        <div class="divide-y divide-slate-100">
+          ${
+            !state.bills.length
+              ? `<div class="p-8 text-center text-sm text-slate-500">No monthly bills available yet.</div>`
+              : state.bills
+                  .map((b, i) => {
+                    const settled = Number(b.closingBalance || 0) <= 0;
+                    return `
+                      <div class="px-5 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50/70 transition">
+                        <div class="flex items-center gap-3.5">
+                          <span class="h-9 w-9 rounded-full bg-[#F3F6F8] text-[#0F4C4C] font-mono text-xs font-bold flex items-center justify-center shrink-0">#${i + 1}</span>
+                          <div>
+                            <div class="flex flex-wrap items-center gap-2">
+                              <span class="font-display font-bold text-slate-900">${esc(formatBillMonthYear(b))}</span>
+                              <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold ${settled ? "kh-badge-settled" : "kh-badge-due"}">${settled ? "✓ Settled" : `Due ${formatINR(b.closingBalance)}`}</span>
+                            </div>
+                            <p class="text-xs font-mono text-slate-500 mt-0.5">Total ${formatINR(b.grandTotalBilled)} &middot; Paid ${formatINR(b.totalAmountPaid)}</p>
+                          </div>
+                        </div>
+                        <button type="button" data-open-receipt="${esc(b.id)}" class="px-4 py-2 rounded-xl bg-[#0F4C4C] hover:bg-[#0b3939] text-white text-xs font-semibold cursor-pointer transition">View Receipt</button>
+                      </div>
+                    `;
+                  })
+                  .join("")
+          }
+        </div>
+      </section>
+    `;
+  }
+
+  if (state.activeTab === "profile" || state.activeTab === "manage-profile") {
+    const f = state.flat || {};
+    const docs = state.renterDocs || {};
+    const cards = [
+      { title: "Aadhaar Front", url: normalizeDriveUrl(docs.aadhaarFrontUrl || f.aadhaarFrontUrl || s.aadhaarFrontUrl) },
+      { title: "Aadhaar Back", url: normalizeDriveUrl(docs.aadhaarBackUrl || f.aadhaarBackUrl || s.aadhaarBackUrl) },
+    ];
+    const bhk = f.bhk || {};
+    const bhkText = bhk.rooms || bhk.kitchen || bhk.bathroom ? `${bhk.rooms || 0} BHK (${bhk.rooms || 0}R, ${bhk.hall || 0}H, ${bhk.kitchen || 0}K, ${bhk.bathroom || 0}B)` : "Not specified";
+    const displayName = s.name || f.renterName || "Renter";
+    const displayHandle = s.username || s.uniqueId;
+    const displayEmail = s.email || "Not set";
+    const initials = getInitials(displayName);
+    const act = state.profileAction;
+    const fb = act === "password" ? state.passwordFeedback : state.profileFeedback;
+    const themes = [
+      { key: "light", label: "White Mode" },
+      { key: "dark", label: "Dark Mode" },
+      { key: "system", label: "System" },
+    ];
+    const settingRows = [
+      { key: "name", label: "Change Name", val: displayName, iconBg: "bg-blue-50 text-blue-600", icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>` },
+      { key: "username", label: "Change Username", val: `@${displayHandle}`, iconBg: "bg-purple-50 text-purple-600", icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></svg>` },
+      { key: "email", label: "Change Email", val: displayEmail, iconBg: "bg-cyan-50 text-cyan-600", icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>` },
+      { key: "password", label: "Change Password", val: "••••••••", iconBg: "bg-amber-50 text-amber-600", icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg>` },
+      { key: "theme", label: "Change Theme", val: state.theme === "dark" ? "Dark Mode" : state.theme === "system" ? "System" : "White Mode", iconBg: "bg-teal-50 text-[#0F4C4C]", icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>` },
+    ];
+
+    let activeFormHtml = "";
+    if (act === "name") {
+      activeFormHtml = `
+        <form id="mp-name-form" class="mt-4 rounded-xl border border-slate-200 bg-[#F3F6F8] p-4 space-y-3">
+          <div class="flex items-center justify-between"><h4 class="font-display text-sm font-bold text-slate-900">Change Name</h4><button type="button" data-profile-action="" class="text-xs font-semibold text-slate-500 cursor-pointer">Close</button></div>
+          <input id="mp-name-input" type="text" required value="${esc(displayName)}" placeholder="Enter full name" class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-[#0F4C4C] focus:outline-none" />
+          <button type="submit" ${state.profileFeedback.busy ? "disabled" : ""} class="rounded-xl bg-[#0F4C4C] hover:bg-[#0b3939] disabled:opacity-60 text-white font-semibold text-xs sm:text-sm py-2.5 px-5 cursor-pointer">${state.profileFeedback.busy ? "Saving..." : "Save Name"}</button>
+        </form>
+      `;
+    } else if (act === "username") {
+      activeFormHtml = `
+        <form id="mp-username-form" class="mt-4 rounded-xl border border-slate-200 bg-[#F3F6F8] p-4 space-y-3">
+          <div class="flex items-center justify-between"><h4 class="font-display text-sm font-bold text-slate-900">Change Username</h4><button type="button" data-profile-action="" class="text-xs font-semibold text-slate-500 cursor-pointer">Close</button></div>
+          <input id="mp-username-input" type="text" required value="${esc(s.username || "")}" placeholder="e.g. piyush_101" class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm focus:border-[#0F4C4C] focus:outline-none" />
+          <button type="submit" ${state.profileFeedback.busy ? "disabled" : ""} class="rounded-xl bg-[#0F4C4C] hover:bg-[#0b3939] disabled:opacity-60 text-white font-semibold text-xs sm:text-sm py-2.5 px-5 cursor-pointer">${state.profileFeedback.busy ? "Updating..." : "Save Username"}</button>
+        </form>
+      `;
+    } else if (act === "email") {
+      activeFormHtml = `
+        <form id="mp-email-form" class="mt-4 rounded-xl border border-slate-200 bg-[#F3F6F8] p-4 space-y-3">
+          <div class="flex items-center justify-between"><h4 class="font-display text-sm font-bold text-slate-900">Change Email</h4><button type="button" data-profile-action="" class="text-xs font-semibold text-slate-500 cursor-pointer">Close</button></div>
+          <input id="mp-email-input" type="email" required value="${esc(s.email || "")}" placeholder="name@example.com" class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-[#0F4C4C] focus:outline-none" />
+          <button type="submit" ${state.profileFeedback.busy ? "disabled" : ""} class="rounded-xl bg-[#0F4C4C] hover:bg-[#0b3939] disabled:opacity-60 text-white font-semibold text-xs sm:text-sm py-2.5 px-5 cursor-pointer">${state.profileFeedback.busy ? "Saving..." : "Save Email"}</button>
+        </form>
+      `;
+    } else if (act === "password") {
+      activeFormHtml = `
+        <form id="change-password-form" class="mt-4 rounded-xl border border-slate-200 bg-[#F3F6F8] p-4 space-y-3">
+          <div class="flex items-center justify-between"><h4 class="font-display text-sm font-bold text-slate-900">Change Password</h4><button type="button" data-profile-action="" class="text-xs font-semibold text-slate-500 cursor-pointer">Close</button></div>
+          <input id="cp-current" type="password" required autocomplete="current-password" placeholder="Current password" class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-[#0F4C4C] focus:outline-none" />
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input id="cp-new" type="password" required autocomplete="new-password" placeholder="New password (min 4)" class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-[#0F4C4C] focus:outline-none" />
+            <input id="cp-confirm" type="password" required autocomplete="new-password" placeholder="Confirm new password" class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-[#0F4C4C] focus:outline-none" />
+          </div>
+          <label class="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer"><input id="cp-toggle-show" type="checkbox" class="rounded border-slate-300" /><span>Show passwords</span></label>
+          <div><button type="submit" ${state.passwordFeedback.busy ? "disabled" : ""} class="rounded-xl bg-[#0F4C4C] hover:bg-[#0b3939] disabled:opacity-60 text-white font-semibold text-xs sm:text-sm py-2.5 px-5 cursor-pointer">${state.passwordFeedback.busy ? "Updating..." : "Update Password"}</button></div>
+        </form>
+      `;
+    } else if (act === "theme") {
+      activeFormHtml = `
+        <div class="mt-4 rounded-xl border border-slate-200 bg-[#F3F6F8] p-4 space-y-3">
+          <div class="flex items-center justify-between"><h4 class="font-display text-sm font-bold text-slate-900">Change Theme</h4><button type="button" data-profile-action="" class="text-xs font-semibold text-slate-500 cursor-pointer">Close</button></div>
+          <div class="grid grid-cols-3 gap-2.5">
+            ${themes.map((t) => `<button type="button" data-select-theme="${t.key}" class="rounded-xl border px-3 py-2.5 text-xs font-semibold cursor-pointer transition ${state.theme === t.key ? "bg-[#0F4C4C] border-[#0F4C4C] text-white" : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"}">${esc(t.label)}</button>`).join("")}
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="space-y-6">
+        <!-- Light Purple & White Mix Profile Header Card -->
+        <section class="kh-card kh-light-purple-mix border border-purple-200 text-slate-900 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
+          <div class="flex items-center gap-4 min-w-0">
+            <div class="h-16 w-16 rounded-2xl bg-purple-100/90 border border-purple-300 text-purple-900 font-display text-2xl font-bold flex items-center justify-center shrink-0 shadow-xs">${esc(initials)}</div>
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="font-display text-xl sm:text-2xl font-bold text-purple-950 truncate">${esc(displayName)}</h2>
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#E6F4EA] text-[#137333]">✓ Verified Active</span>
+              </div>
+              <p class="mt-1 text-xs sm:text-sm text-purple-800/90 font-mono truncate">@${esc(displayHandle)} &middot; ${esc(propName)} &middot; ${esc(flatName)}</p>
+              <p class="mt-1 text-xs text-purple-700/80 truncate">ID: <span class="font-mono font-semibold text-purple-900">${esc(s.uniqueId)}</span> &middot; ${esc(displayEmail)}</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Section 1: Admin Record (Read-Only) -->
+        <section class="kh-card bg-white border border-slate-200/80 p-5 sm:p-6 space-y-5">
+          <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div>
+              <h3 class="font-display text-base font-bold text-slate-900">Admin Record</h3>
+              <p class="text-xs text-slate-500">Read-only tenancy &amp; tariff record</p>
+            </div>
+            <span class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#F3F6F8] text-slate-600">Read-Only</span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3.5 text-sm">
+            <div class="rounded-xl bg-[#F3F6F8] p-3.5">
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Base Rent</p>
+              <p class="font-mono font-bold text-slate-900 text-base mt-1 tabular-nums">${formatINR(f.rentAmount || 0)}</p>
+            </div>
+            <div class="rounded-xl bg-[#F3F6F8] p-3.5">
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Electricity</p>
+              <p class="font-mono font-bold text-slate-900 text-base mt-1 tabular-nums">${formatINR(f.electricityFixedRate || 0)}/unit</p>
+            </div>
+            <div class="rounded-xl bg-[#F3F6F8] p-3.5">
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Water</p>
+              <p class="font-mono font-bold text-slate-900 text-base mt-1 tabular-nums">Flat ${formatINR(f.waterFixedRate || 0)}</p>
+            </div>
+            <div class="rounded-xl bg-[#F3F6F8] p-3.5">
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Joined Date</p>
+              <p class="font-mono font-bold text-slate-900 text-base mt-1">${esc(f.joinDate || "—")}</p>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-1">
+            <div class="rounded-xl border border-slate-200/80 px-3.5 py-2.5"><span class="text-slate-500">Aadhaar:</span> <span class="font-mono font-semibold text-slate-800">${esc(f.aadhaarNumber || s.aadhaar || "Not recorded")}</span></div>
+            <div class="rounded-xl border border-slate-200/80 px-3.5 py-2.5"><span class="text-slate-500">Unit:</span> <span class="font-semibold text-slate-800">${esc(bhkText)}</span></div>
+            <div class="rounded-xl border border-slate-200/80 px-3.5 py-2.5"><span class="text-slate-500">Family / Mode:</span> <span class="font-semibold text-slate-800">${esc(f.totalFamilyMembers ?? 1)} · ${esc(f.rentPaymentMode || "Advance")}</span></div>
+          </div>
+
+          <div class="space-y-3 pt-2">
+            <h4 class="font-display text-sm font-bold text-slate-900">Verified Identity Documents</h4>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              ${cards
+                .map(
+                  (c) => `
+                <div class="rounded-xl border border-slate-200 overflow-hidden bg-[#F3F6F8]">
+                  <div class="px-3.5 py-2 bg-white border-b border-slate-100 flex items-center justify-between text-xs font-semibold text-slate-800">
+                    <span>${esc(c.title)}</span>
+                    <span class="${c.url ? "text-[#137333]" : "text-slate-400"}">${c.url ? "✓ Verified" : "Pending"}</span>
+                  </div>
+                  ${
+                    c.url
+                      ? `<button type="button" data-zoom-src="${esc(c.url)}" data-zoom-title="${esc(c.title)}" class="aspect-[4/3] w-full bg-slate-900 block cursor-pointer"><img src="${esc(c.url)}" alt="${esc(c.title)}" class="h-full w-full object-cover" /></button>`
+                      : `<div class="aspect-[4/3] flex items-center justify-center text-xs text-slate-400">Not uploaded</div>`
+                  }
+                </div>
+              `
+                )
+                .join("")}
+            </div>
+          </div>
+        </section>
+
+        <!-- Section 2: Your Account & Preferences -->
+        <section class="kh-card bg-white border border-slate-200/80 p-5 sm:p-6">
+          <h3 class="font-display text-base font-bold text-slate-900 pb-3 border-b border-slate-100">Your Account &amp; Preferences</h3>
+          ${fb.error ? `<div role="alert" class="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 font-medium">${esc(fb.error)}</div>` : ""}
+          ${fb.success ? `<div role="status" class="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 font-medium">${esc(fb.success)}</div>` : ""}
+
+          <div class="mt-3 divide-y divide-slate-100">
+            ${settingRows
+              .map(
+                (row) => `
+              <button type="button" data-profile-action="${row.key}" class="w-full py-3.5 px-2 flex items-center justify-between gap-3 rounded-xl hover:bg-slate-50 transition cursor-pointer text-left">
+                <div class="flex items-center gap-3 min-w-0">
+                  <span class="h-9 w-9 rounded-full ${row.iconBg} flex items-center justify-center shrink-0">${row.icon}</span>
+                  <div class="min-w-0">
+                    <p class="text-sm font-semibold text-slate-900">${esc(row.label)}</p>
+                    <p class="text-xs text-slate-500 truncate">${esc(row.val)}</p>
+                  </div>
+                </div>
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-slate-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+              </button>
+            `
+              )
+              .join("")}
+          </div>
+
+          ${activeFormHtml}
+
+          <div class="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
+            <span class="text-xs text-slate-500">Signed in as <span class="font-mono font-semibold text-slate-700">@${esc(displayHandle)}</span></span>
+            <button type="button" data-action="logout" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs sm:text-sm font-semibold cursor-pointer transition">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
+              <span>Sign Out</span>
+            </button>
+          </div>
+        </section>
+      </div>
+    `;
+  }
+
+  if (state.activeTab === "maintenance") {
+    return `
+      <div class="space-y-6">
+        <section class="kh-card bg-white border border-slate-200/80 p-5 sm:p-6">
+          <h2 class="font-display text-lg font-bold text-slate-900 pb-4 border-b border-slate-100">Raise Maintenance Complaint</h2>
+          ${state.maintFeedback.error ? `<div class="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">${esc(state.maintFeedback.error)}</div>` : ""}
+          ${state.maintFeedback.success ? `<div class="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">${esc(state.maintFeedback.success)}</div>` : ""}
+          <form id="maint-form" class="mt-4 space-y-4">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label for="maint-cat" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">Category</label>
+                <select id="maint-cat" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm bg-white focus:border-[#0F4C4C] focus:outline-none">
+                  <option>Plumbing &amp; Water</option><option>Electrical</option><option>PNG Gas &amp; Kitchen</option><option>Door / Lock / Carpentry</option><option>Painting &amp; Seepage</option><option>Appliance / Geyser / Fan</option><option>Other</option>
+                </select>
+              </div>
+              <div>
+                <label for="maint-prio" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">Priority</label>
+                <select id="maint-prio" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm bg-white focus:border-[#0F4C4C] focus:outline-none">
+                  <option value="Normal">Normal</option><option value="High">High</option><option value="Urgent">Urgent</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label for="maint-desc" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">Issue Description</label>
+              <textarea id="maint-desc" rows="3" required placeholder="Describe the issue clearly..." class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-[#0F4C4C] focus:outline-none"></textarea>
+            </div>
+            <div>
+              <label for="maint-file" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">Optional Issue Photo</label>
+              <div class="rounded-xl border border-dashed border-slate-300 bg-[#F3F6F8] p-3">
+                <input id="maint-file" type="file" accept="image/*" class="w-full text-sm text-slate-600" />
+              </div>
+            </div>
+            <button type="submit" ${state.maintFeedback.busy ? "disabled" : ""} class="w-full sm:w-auto rounded-xl bg-[#0F4C4C] hover:bg-[#0b3939] disabled:opacity-60 text-white font-semibold text-sm py-3 px-6 cursor-pointer transition">
+              ${state.maintFeedback.busy ? "Submitting..." : "Submit Complaint"}
+            </button>
+          </form>
+        </section>
+
+        <section class="kh-card bg-white border border-slate-200/80 overflow-hidden">
+          <div class="px-5 sm:px-6 py-4 border-b border-slate-100 flex justify-between items-center">
+            <h3 class="font-display font-bold text-slate-900">Track Maintenance Tickets</h3>
+            <span class="font-mono text-xs text-slate-500 whitespace-nowrap bg-[#F3F6F8] px-3 py-1 rounded-full">${state.tickets.length} tickets</span>
+          </div>
+          <div class="divide-y divide-slate-100">
+            ${
+              !state.tickets.length
+                ? `<div class="p-8 text-center text-sm text-slate-500">No maintenance tickets logged yet.</div>`
+                : state.tickets
+                    .map((t) => {
+                      const st = String(t.status || "Pending").toLowerCase();
+                      const badge =
+                        st === "resolved"
+                          ? "kh-badge-settled"
+                          : st.includes("progress")
+                          ? "kh-badge-pending"
+                          : "bg-slate-100 text-slate-700";
+                      return `
+                        <article class="p-5 space-y-2">
+                          <div class="flex flex-wrap justify-between gap-2">
+                            <div class="flex flex-wrap items-center gap-2">
+                              <span class="font-mono text-xs text-slate-500">${esc(t.ticketId || t.id)}</span>
+                              <span class="font-bold text-sm text-slate-900">${esc(t.category)}</span>
+                              <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#F3F6F8] text-slate-600">${esc(t.priority || "Normal")}</span>
+                            </div>
+                            <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold ${badge}">${esc(t.status || "Pending")}</span>
+                          </div>
+                          <p class="text-sm text-slate-700">${esc(t.issue || t.description)}</p>
+                          ${t.photoUrl ? `<button type="button" data-zoom-src="${esc(normalizeDriveUrl(t.photoUrl))}" data-zoom-title="Ticket ${esc(t.ticketId || t.id)}" class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-[#0F4C4C] cursor-pointer">View Photo</button>` : ""}
+                          ${t.adminNotes ? `<div class="rounded-xl bg-[#F3F6F8] border border-slate-200 p-3 text-xs text-slate-700"><strong>Admin Resolution Note:</strong> ${esc(t.adminNotes)}</div>` : ""}
+                        </article>
+                      `;
+                    })
+                    .join("")
+            }
+          </div>
+        </section>
+      </div>
+    `;
+  }
+
+  // Download App Tab
+  const aLink = state.appLinks.android;
+  const iLink = state.appLinks.ios;
+  return `
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+      ${[
+        { label: "Android", rec: aLink, fallback: "KirayaHub Android App (APK)" },
+        { label: "iOS", rec: iLink, fallback: "KirayaHub iOS App" },
+      ]
+        .map(
+          (item) => `
+        <article class="kh-card bg-white border border-slate-200/80 p-6 flex flex-col justify-between gap-5">
+          <div>
+            <span class="inline-block font-mono text-xs font-semibold px-2.5 py-1 rounded-full bg-[#F3F6F8] text-[#0F4C4C]">${esc(item.rec?.version || item.label)}</span>
+            <h3 class="font-display text-lg font-bold text-slate-900 mt-3">${esc(item.rec?.title || item.fallback)}</h3>
+            <p class="text-sm text-slate-600 mt-1">${esc(item.rec?.subtitle || "Official mobile installation link synced from Admin.")}</p>
+          </div>
+          ${
+            item.rec?.downloadUrl
+              ? `<a href="${esc(item.rec.downloadUrl)}" target="_blank" rel="noreferrer" class="w-full inline-flex justify-center rounded-xl bg-[#0F4C4C] hover:bg-[#0b3939] text-white font-semibold text-sm py-3 px-4 transition">Download for ${item.label}</a>`
+              : `<div class="rounded-xl border border-dashed border-slate-300 bg-[#F3F6F8] p-3.5 text-center text-xs text-slate-500">Link not published yet.</div>`
+          }
+        </article>
+      `
+        )
+        .join("")}
+    </div>
+  `;
+}
+
+/* ======================================================================
+ * MODAL & DRAWER OVERLAYS (RECEIPT, CHAT, NOTICES, CONTACT, LIGHTBOX)
+ * ==================================================================== */
+export function renderManageProfileCard({ isModal = false } = {}) {
+  const s = state.session;
+  const displayName = s.name || state.flat?.renterName || "Renter";
+  const displayHandle = s.username || s.uniqueId;
+  const displayEmail = s.email || "Not set";
+  const initials = getInitials(displayName);
+  const act = state.profileAction;
+  const fb = act === "password" ? state.passwordFeedback : state.profileFeedback;
+  const themes = [
+    {
+      key: "dark",
+      label: "Dark Mode",
+      icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`,
+    },
+    {
+      key: "light",
+      label: "White Mode",
+      icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>`,
+    },
+    {
+      key: "system",
+      label: "System",
+      icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>`,
+    },
+  ];
+
+  let panelHtml = "";
+  if (act === "name") {
+    panelHtml = `
+      <form id="mp-name-form" class="mt-5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3.5">
+        <div class="flex items-center justify-between">
+          <h3 class="font-display text-sm font-bold text-slate-900">Change Name</h3>
+          <button type="button" data-profile-action="" class="text-xs font-semibold text-slate-500 hover:text-slate-700 cursor-pointer">Close</button>
+        </div>
+        <div>
+          <label for="mp-name-input" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">Full Name</label>
+          <input id="mp-name-input" type="text" required value="${esc(displayName)}" placeholder="Enter your full name" class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20" />
+        </div>
+        <button type="submit" ${state.profileFeedback.busy ? "disabled" : ""} class="w-full sm:w-auto rounded-lg bg-[#0F766E] hover:bg-[#115E59] disabled:opacity-60 text-white font-semibold text-sm py-2.5 px-5 transition cursor-pointer">
+          ${state.profileFeedback.busy ? "Saving..." : "Save Name"}
+        </button>
+      </form>
+    `;
+  } else if (act === "username") {
+    panelHtml = `
+      <form id="mp-username-form" class="mt-5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3.5">
+        <div class="flex items-center justify-between">
+          <h3 class="font-display text-sm font-bold text-slate-900">Change Username</h3>
+          <button type="button" data-profile-action="" class="text-xs font-semibold text-slate-500 hover:text-slate-700 cursor-pointer">Close</button>
+        </div>
+        <div>
+          <label for="mp-username-input" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">New Username</label>
+          <input id="mp-username-input" type="text" required value="${esc(s.username || "")}" placeholder="e.g. rahul_101" class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20" />
+          <p class="mt-1 text-[11px] text-slate-500">Use 3–30 letters, numbers, dots, hyphens, or underscores.</p>
+        </div>
+        <button type="submit" ${state.profileFeedback.busy ? "disabled" : ""} class="w-full sm:w-auto rounded-lg bg-[#0F766E] hover:bg-[#115E59] disabled:opacity-60 text-white font-semibold text-sm py-2.5 px-5 transition cursor-pointer">
+          ${state.profileFeedback.busy ? "Updating..." : "Save Username"}
+        </button>
+      </form>
+    `;
+  } else if (act === "password") {
+    panelHtml = `
+      <form id="change-password-form" class="mt-5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3.5">
+        <div class="flex items-center justify-between">
+          <h3 class="font-display text-sm font-bold text-slate-900">Change Password</h3>
+          <button type="button" data-profile-action="" class="text-xs font-semibold text-slate-500 hover:text-slate-700 cursor-pointer">Close</button>
+        </div>
+        <div>
+          <label for="cp-current" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">Current Password</label>
+          <input id="cp-current" type="password" required autocomplete="current-password" placeholder="Enter your current password" class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20" />
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label for="cp-new" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">New Password</label>
+            <input id="cp-new" type="password" required autocomplete="new-password" placeholder="Min 4 characters" class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20" />
+          </div>
+          <div>
+            <label for="cp-confirm" class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">Confirm Password</label>
+            <input id="cp-confirm" type="password" required autocomplete="new-password" placeholder="Re-enter password" class="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20" />
+          </div>
+        </div>
+        <label class="inline-flex items-center gap-2 text-xs text-slate-600 select-none cursor-pointer">
+          <input id="cp-toggle-show" type="checkbox" class="rounded border-slate-300 text-[#0F766E] focus:ring-[#0F766E]" />
+          <span>Show passwords</span>
+        </label>
+        <div>
+          <button type="submit" ${state.passwordFeedback.busy ? "disabled" : ""} class="w-full sm:w-auto rounded-lg bg-[#0F766E] hover:bg-[#115E59] disabled:opacity-60 text-white font-semibold text-sm py-2.5 px-5 transition cursor-pointer">
+            ${state.passwordFeedback.busy ? "Updating Password..." : "Update Password"}
+          </button>
+        </div>
+      </form>
+    `;
+  } else if (act === "theme") {
+    panelHtml = `
+      <div class="mt-5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="font-display text-sm font-bold text-slate-900">Change Theme</h3>
+          <button type="button" data-profile-action="" class="text-xs font-semibold text-slate-500 hover:text-slate-700 cursor-pointer">Close</button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          ${themes
+            .map(
+              (t) => `
+            <button type="button" data-select-theme="${t.key}" class="flex items-center justify-center gap-2 rounded-lg border px-3.5 py-2.5 text-xs font-semibold transition cursor-pointer ${state.theme === t.key ? "border-[#0F766E] bg-[#0F766E] text-white shadow-xs" : "border-slate-200 bg-white hover:bg-slate-50 text-slate-700"}">
+              ${t.icon}
+              <span>${esc(t.label)}</span>
+            </button>
+          `
+            )
+            .join("")}
+        </div>
+      </div>
+    `;
+  }
+
+  const closeBtnHtml = isModal
+    ? `<button type="button" data-close-overlay="profile-modal" aria-label="Close Renter Profile" class="h-9 w-9 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-white flex items-center justify-center transition cursor-pointer"><svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>`
+    : `<button type="button" data-tab="dashboard" aria-label="Back to Dashboard" class="h-9 w-9 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-white flex items-center justify-center transition cursor-pointer"><svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>`;
+
+  return `
+    <section class="rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden">
+      <div class="h-1 w-full bg-gradient-to-r from-[#06B6D4] via-[#2563EB] to-[#F59E0B]"></div>
+      <div class="profile-banner-grid h-32 sm:h-36 px-6 pt-5 flex items-start justify-between">
+        <p class="font-display text-sm font-semibold text-white/95 tracking-wide">Renter Profile</p>
+        ${closeBtnHtml}
+      </div>
+
+      <div class="px-6 pb-6">
+        <div class="flex items-end justify-between gap-4">
+          <div class="-mt-12 relative h-24 w-24 rounded-2xl border-4 border-white bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] shadow-md flex items-center justify-center shrink-0">
+            <span class="font-display text-3xl font-bold text-white tracking-tight">${esc(initials)}</span>
+            <span class="absolute -bottom-1.5 -right-1.5 h-7 w-7 rounded-full bg-[#10B981] border-2 border-white flex items-center justify-center text-white shadow-sm" title="Verified Active">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
+            </span>
+          </div>
+          <div class="text-right pt-2">
+            <p class="text-xs font-medium text-slate-500">Account ID</p>
+            <p class="font-mono text-sm font-bold text-slate-900 mt-0.5">${esc(s.uniqueId)}</p>
+          </div>
+        </div>
+
+        <div class="mt-4">
+          <h2 class="font-display text-2xl font-bold text-slate-900">${esc(displayName)}</h2>
+          <div class="mt-1 flex flex-wrap items-center gap-2 text-sm">
+            <span class="font-mono font-medium text-[#0284C7]">@${esc(displayHandle)}</span>
+            <span class="text-slate-300">&middot;</span>
+            <span class="text-slate-600 font-medium">Renter</span>
+            <span class="text-slate-300">&middot;</span>
+            <span class="font-medium text-[#059669]">Verified Active</span>
+          </div>
+          <div class="mt-2.5 flex items-center gap-2 text-sm text-slate-500">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-[#0284C7] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+            <span class="truncate">${esc(displayEmail)}</span>
+          </div>
+        </div>
+
+        <div class="mt-7">
+          <p class="text-xs font-semibold text-slate-500 tracking-wide mb-3">Account &amp; Preferences</p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button type="button" data-profile-action="name" class="rounded-xl border px-4 py-3.5 flex items-center gap-3 text-sm font-semibold text-slate-800 transition cursor-pointer text-left ${act === "name" ? "border-blue-500 bg-blue-50/50 ring-2 ring-blue-500/15" : "border-slate-200 bg-white hover:bg-slate-50"}">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-[#0284C7] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>
+              <span>Change Name</span>
+            </button>
+            <button type="button" data-profile-action="username" class="rounded-xl border px-4 py-3.5 flex items-center gap-3 text-sm font-semibold text-slate-800 transition cursor-pointer text-left ${act === "username" ? "border-purple-500 bg-purple-50/50 ring-2 ring-purple-500/15" : "border-slate-200 bg-white hover:bg-slate-50"}">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-[#7C3AED] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></svg>
+              <span>Change Username</span>
+            </button>
+            <button type="button" data-profile-action="password" class="rounded-xl border px-4 py-3.5 flex items-center gap-3 text-sm font-semibold text-slate-800 transition cursor-pointer text-left ${act === "password" ? "border-amber-500 bg-amber-50/50 ring-2 ring-amber-500/15" : "border-slate-200 bg-white hover:bg-slate-50"}">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-[#D97706] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg>
+              <span>Change Password</span>
+            </button>
+            <button type="button" data-profile-action="theme" class="rounded-xl border px-4 py-3.5 flex items-center gap-3 text-sm font-semibold text-slate-800 transition cursor-pointer text-left ${act === "theme" ? "border-teal-500 bg-teal-50/50 ring-2 ring-teal-500/15" : "border-slate-200 bg-white hover:bg-slate-50"}">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-[#0D9488] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+              <span>Change Theme</span>
+            </button>
+          </div>
+        </div>
+
+        ${fb.error ? `<div role="alert" class="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 font-medium">${esc(fb.error)}</div>` : ""}
+        ${fb.success ? `<div role="status" class="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 font-medium">${esc(fb.success)}</div>` : ""}
+        ${panelHtml}
+      </div>
+
+      <div class="px-6 py-4 bg-slate-50/70 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+        <p class="text-sm text-slate-600">Signed in as <span class="font-mono font-semibold text-slate-800">@${esc(displayHandle)}</span></p>
+        <button type="button" data-action="logout" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-red-200 bg-red-50/70 hover:bg-red-100 text-red-600 text-sm font-semibold transition cursor-pointer">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
+          <span>Logout</span>
+        </button>
+      </div>
+    </section>
+  `;
+}
+
+export function renderOverlays() {
+  let html = "";
+
+  // Receipt Modal
+  if (state.selectedReceipt) {
+    const b = state.selectedReceipt;
+    const upiId = b.upiId || state.property?.upiId || "";
+    const settled = Number(b.closingBalance || 0) <= 0;
+    const billMonthYear = formatBillMonthYear(b);
+    const upiUri = buildUpiUri(upiId, b.upiDisplayName || state.property?.upiDisplayName || b.propertyName, b.closingBalance, `Rent ${billMonthYear}`);
+    const renderUtilityBreakdown = (u) => {
+      const prev = Number(u?.prevReading ?? 0);
+      const curr = Number(u?.currentReading ?? 0);
+      const units = Number(u?.units ?? 0);
+      const rate = Number(u?.ratePerUnit ?? 0);
+      const addl = Number(u?.additionalCharge ?? 0);
+      return `
+        <div class="mt-1 space-y-0.5 text-[11px] leading-snug font-mono text-slate-500 tabular-nums">
+          <div>Prev: ${esc(prev)} | Curr: ${esc(curr)}</div>
+          <div>Consumed: ${esc(units)} U (₹${esc(rate)}/U)</div>
+          <div>Addl Charge: +₹${esc(addl)}</div>
+        </div>
+      `;
+    };
+    html += `
+      <div class="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4 overflow-y-auto" data-close-overlay="receipt">
+        <div class="w-full max-w-2xl bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
+          <div class="no-print px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex justify-between items-center">
+            <span class="font-display text-sm font-bold">Rent Receipt · ${esc(billMonthYear)}</span>
+            <div class="flex gap-2">
+              <button onclick="window.print()" class="px-3 py-1.5 rounded-lg bg-[#0F766E] text-white text-xs font-semibold cursor-pointer">Print</button>
+              <button data-close-overlay="receipt" class="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold cursor-pointer">Close</button>
+            </div>
+          </div>
+          <div id="printable-receipt-sheet" class="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
+            <div class="flex justify-between border-b border-slate-200 pb-4">
+              <div>
+                <p class="text-xs font-semibold uppercase tracking-widest text-[#0F766E]">KirayaHub Official Rent Receipt</p>
+                <h2 class="font-display text-xl font-bold mt-1">${esc(b.propertyName || state.property?.name || "KirayaHub")}</h2>
+              </div>
+              <div class="text-right">
+                <span class="px-2.5 py-0.5 rounded-md text-xs font-semibold border ${settled ? "bg-emerald-50 text-emerald-800 border-emerald-200" : "bg-red-50 text-red-800 border-red-200"}">${settled ? "Settled" : `Due ${formatINR(b.closingBalance)}`}</span>
+                <p class="font-mono text-xs text-slate-600 mt-1">#${esc(b.id)}</p>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div><p class="text-slate-400 font-semibold uppercase">Tenant</p><p class="font-semibold text-sm mt-0.5">${esc(b.renterName)}</p></div>
+              <div><p class="text-slate-400 font-semibold uppercase">Unique ID</p><p class="font-mono font-semibold text-sm mt-0.5">${esc(b.renterId || b.uniqueId)}</p></div>
+              <div><p class="text-slate-400 font-semibold uppercase">Flat</p><p class="font-semibold text-sm mt-0.5">${esc(b.flatName)}</p></div>
+              <div><p class="text-slate-400 font-semibold uppercase">Month</p><p class="font-semibold text-sm mt-0.5">${esc(billMonthYear)}</p></div>
+            </div>
+            <table class="w-full text-sm border border-slate-200 rounded-lg overflow-hidden">
+              <tbody class="divide-y divide-slate-100">
+                <tr><td class="px-4 py-2.5 font-medium">Base Rent</td><td class="px-4 py-2.5 text-right font-mono font-semibold">${formatINR(b.baseRent)}</td></tr>
+                <tr><td class="px-4 py-2.5 font-medium align-top"><div>Electricity</div>${renderUtilityBreakdown(b.electricity)}</td><td class="px-4 py-2.5 text-right font-mono font-semibold align-top">${formatINR(b.electricity?.charge)}</td></tr>
+                <tr><td class="px-4 py-2.5 font-medium align-top"><div>Water</div>${renderUtilityBreakdown(b.water)}</td><td class="px-4 py-2.5 text-right font-mono font-semibold align-top">${formatINR(b.water?.charge)}</td></tr>
+                <tr><td class="px-4 py-2.5 font-medium align-top"><div>PNG Gas</div>${renderUtilityBreakdown(b.pngGas)}</td><td class="px-4 py-2.5 text-right font-mono font-semibold align-top">${formatINR(b.pngGas?.charge)}</td></tr>
+              </tbody>
+            </table>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+              <div class="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-1.5 text-sm">
+                <div class="flex justify-between"><span>Grand Total</span><strong class="font-mono">${formatINR(b.grandTotalBilled)}</strong></div>
+                <div class="flex justify-between"><span>Paid</span><strong class="font-mono text-emerald-700">${formatINR(b.totalAmountPaid)}</strong></div>
+                <div class="flex justify-between pt-2 border-t border-slate-200 font-bold"><span>Balance Due</span><span class="font-mono ${settled ? "text-emerald-700" : "text-red-700"}">${formatINR(b.closingBalance)}</span></div>
+              </div>
+              ${
+                upiId
+                  ? `<div class="rounded-xl border border-slate-200 p-3.5 flex items-center gap-3"><canvas id="receipt-qr-canvas" data-upi-uri="${esc(upiUri)}"></canvas><div class="min-w-0 text-xs"><p class="font-semibold">Scan &amp; Pay UPI</p><p class="font-mono text-[11px] truncate">${esc(upiId)}</p></div></div>`
+                  : ""
+              }
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // Private Chat Drawer (WhatsApp-style)
+  if (state.chatOpen) {
+    const rKey = sanitizeChatKey(state.session.uniqueId);
+    let lastDiv = "";
+
+    const msgsHtml = !state.chatMessages.length
+      ? `<div class="h-full flex items-center justify-center text-xs text-slate-600 text-center px-6"><span class="bg-white/90 px-4 py-2 rounded-full shadow-xs">Private encrypted chat between ${esc(state.session.uniqueId)} and Admin.</span></div>`
+      : state.chatMessages
+          .map((m) => {
+            const mine = m.senderRole === "renter" || m.senderKey === rKey;
+            const div = formatDateDividerIST(m.createdAtMs);
+            const showDiv = div && div !== lastDiv;
+            if (showDiv) lastDiv = div;
+            const readByAdmin = mine && Array.isArray(m.readBy) && m.readBy.some((k) => k !== rKey && k !== state.session.uniqueId);
+            const { imgSrc, fallbackUrls, cleanText } = resolveChatBubbleContent(m);
+            const fallbacksJson = JSON.stringify(fallbackUrls);
+            return `
+              ${showDiv ? `<div class="text-center my-2"><span class="text-[11px] font-semibold bg-white/90 text-slate-600 px-3 py-0.5 rounded-full shadow-xs">${esc(div)}</span></div>` : ""}
+              <div class="flex ${mine ? "justify-end" : "justify-start"}">
+                <div class="max-w-[82%] rounded-2xl px-3.5 py-2.5 text-sm shadow-xs ${mine ? "bg-[#0F4C4C] text-white rounded-br-xs" : "bg-white border border-slate-200/80 text-slate-900 rounded-bl-xs"}">
+                  ${
+                    imgSrc
+                      ? `<button type="button" data-zoom-src="${esc(imgSrc)}" data-zoom-fallbacks="${esc(fallbacksJson)}" data-zoom-title="Chat Attachment" class="${cleanText ? "mb-2" : "mb-1"} block w-full min-w-[180px] max-w-[260px] rounded-xl overflow-hidden bg-slate-900/10 ring-1 ${mine ? "ring-white/25" : "ring-slate-200"} cursor-pointer"><img src="${esc(imgSrc)}" alt="Chat attachment" referrerpolicy="no-referrer" decoding="async" loading="eager" data-chat-img="1" data-fallbacks="${esc(fallbacksJson)}" data-fallback-idx="0" class="max-h-56 w-full rounded-xl object-cover block" /><span data-chat-img-fallback="1" class="hidden px-3 py-4 text-center text-xs font-medium ${mine ? "text-teal-50 bg-teal-900/40" : "text-slate-600 bg-slate-100"}">Photo preview unavailable · Tap to retry</span></button>`
+                      : ""
+                  }
+                  ${cleanText ? `<p class="whitespace-pre-wrap break-words leading-relaxed">${esc(cleanText)}</p>` : ""}
+                  <p class="mt-1 text-[10px] font-mono text-right ${mine ? "text-teal-100/90" : "text-slate-400"}">${esc(formatTimeIST(m.createdAtMs))} ${mine ? (readByAdmin ? `<span class="text-sky-300 font-bold">✓✓</span>` : "✓") : ""}</p>
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+
+    html += `
+      <div class="fixed inset-0 z-50 bg-slate-950/50 flex justify-end" data-close-overlay="chat">
+        <div class="w-full max-w-md bg-white h-full shadow-2xl flex flex-col" onclick="event.stopPropagation()">
+          <div class="px-5 py-4 bg-[#0F4C4C] text-white flex justify-between items-center">
+            <div><h2 class="font-display font-bold">Private Admin Chat</h2><p class="font-mono text-xs text-teal-100/80">${esc(state.session.uniqueId)} &middot; Direct Room</p></div>
+            <button type="button" data-close-overlay="chat" class="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer">Close</button>
+          </div>
+          <div id="chat-scroll-box" class="flex-1 overflow-y-auto p-4 space-y-2.5 kh-chat-canvas">${msgsHtml}</div>
+          ${state.chatError ? `<div role="alert" class="px-4 py-2 bg-red-50 border-t border-red-200 text-xs font-medium text-red-700">${esc(state.chatError)}</div>` : ""}
+          <form id="chat-form" class="p-3 bg-white border-t border-slate-200 flex gap-2">
+            <input id="chat-file" type="file" accept="image/*" class="hidden" />
+            <button type="button" id="chat-attach-btn" ${state.chatSending ? "disabled" : ""} class="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 disabled:opacity-60 text-xs font-semibold text-[#0F4C4C] cursor-pointer whitespace-nowrap">${state.chatSending ? "Uploading..." : "Photo"}</button>
+            <input id="chat-input" type="text" placeholder="Message your Admin..." class="flex-1 rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-[#0F4C4C] focus:outline-none" />
+            <button type="submit" ${state.chatSending ? "disabled" : ""} class="px-4 py-2 rounded-xl bg-[#0F4C4C] hover:bg-[#0b3939] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer">Send</button>
+          </form>
+        </div>
+      </div>
+    `;
+  }
+
+  // Notifications Drawer (Structured Alert Cards)
+  if (state.notifsOpen) {
+    html += `
+      <div class="fixed inset-0 z-50 bg-slate-950/50 flex justify-end" data-close-overlay="notifs">
+        <div class="w-full max-w-md bg-[#F3F6F8] h-full shadow-2xl flex flex-col" onclick="event.stopPropagation()">
+          <div class="px-5 py-4 bg-[#0F4C4C] text-white flex justify-between items-center">
+            <h2 class="font-display font-bold">Notices &amp; Reminders</h2>
+            <button type="button" data-close-overlay="notifs" class="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer">Close</button>
+          </div>
+          <div class="flex-1 overflow-y-auto p-4 space-y-3">
+            ${
+              !state.notifications.length
+                ? `<div class="kh-card bg-white p-8 text-center text-sm text-slate-500">No notices yet.</div>`
+                : state.notifications
+                    .map(
+                      (n) => `
+                    <article class="kh-card bg-white border border-slate-200/80 p-4 space-y-2">
+                      <div class="flex justify-between items-center text-[11px]">
+                        <span class="px-2.5 py-0.5 rounded-full font-semibold ${n.type === "reminder" ? "kh-badge-pending" : "kh-badge-settled"}">${n.type === "reminder" ? "Monthly Reminder" : "Notice"}</span>
+                        <span class="font-mono text-slate-400">${esc(n.createdAtMs ? formatDateTimeIST(n.createdAtMs) : "")}</span>
+                      </div>
+                      <h3 class="font-display text-sm font-bold text-slate-900">${esc(n.title)}</h3>
+                      <p class="text-sm text-slate-600 leading-relaxed">${esc(n.message)}</p>
+                    </article>
+                  `
+                    )
+                    .join("")
+            }
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // Contact Modal (Quick-Call Contact Cards)
+  if (state.contactOpen) {
+    const c = state.contactInfo;
+    const wa = String(c?.phone || "").replace(/\D/g, "");
+    const waNum = wa.length === 10 ? "91" + wa : wa;
+    html += `
+      <div class="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4" data-close-overlay="contact">
+        <div class="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
+          <div class="px-5 py-4 bg-[#0F4C4C] text-white flex justify-between items-center">
+            <h2 class="font-display font-bold">Landlord &amp; Caretaker</h2>
+            <button type="button" data-close-overlay="contact" class="px-3 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer">Close</button>
+          </div>
+          <div class="p-5 space-y-3 text-sm">
+            ${
+              !c
+                ? `<p class="text-slate-500 text-center py-4">Contact details not published yet.</p>`
+                : `
+              <div class="rounded-xl bg-[#F3F6F8] p-3.5">
+                <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Primary Contact</p>
+                <p class="font-display text-base font-bold text-slate-900 mt-0.5">${esc(c.name || "Property Admin")}</p>
+              </div>
+              ${c.phone ? `<div class="flex justify-between items-center rounded-xl border border-slate-200 p-3.5"><span class="font-mono font-semibold text-slate-900">${esc(c.phone)}</span><a href="tel:${esc(c.phone)}" class="px-3.5 py-1.5 rounded-xl bg-[#0F4C4C] text-white text-xs font-semibold">Call Now</a></div>` : ""}
+              ${waNum ? `<div class="flex justify-between items-center rounded-xl border border-slate-200 p-3.5"><span class="font-medium text-slate-700">WhatsApp Support</span><a href="https://wa.me/${esc(waNum)}" target="_blank" rel="noreferrer" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold">Message</a></div>` : ""}
+              ${c.email ? `<div class="rounded-xl bg-[#F3F6F8] p-3.5 text-xs"><strong>Email:</strong> ${esc(c.email)}</div>` : ""}
+              ${c.secondaryPhone ? `<div class="flex justify-between items-center rounded-xl bg-amber-50 border border-amber-200 p-3.5 text-xs"><span><strong>Emergency:</strong> <span class="font-mono font-semibold">${esc(c.secondaryPhone)}</span></span><a href="tel:${esc(c.secondaryPhone)}" class="px-3 py-1 rounded-lg bg-amber-600 text-white font-semibold">Call</a></div>` : ""}
+              ${c.address ? `<div class="rounded-xl border border-slate-200 p-3.5 text-xs text-slate-600">${esc(c.address)}</div>` : ""}
+            `
+            }
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // Image Lightbox
+  if (state.lightbox) {
+    const lbFallbacks = Array.isArray(state.lightbox.fallbacks) && state.lightbox.fallbacks.length
+      ? state.lightbox.fallbacks
+      : getDriveImageFallbackUrls(state.lightbox.src);
+    html += `
+      <div class="fixed inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-4" data-close-overlay="lightbox">
+        <div class="max-w-4xl w-full bg-white rounded-xl overflow-hidden" onclick="event.stopPropagation()">
+          <div class="px-5 py-3 border-b border-slate-200 flex justify-between items-center">
+            <span class="font-display font-semibold text-sm">${esc(state.lightbox.title)}</span>
+            <button data-close-overlay="lightbox" class="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold cursor-pointer">Close</button>
+          </div>
+          <div class="bg-slate-950 p-4 flex justify-center"><img src="${esc(state.lightbox.src)}" alt="${esc(state.lightbox.title)}" referrerpolicy="no-referrer" decoding="async" data-chat-img="1" data-fallbacks="${esc(JSON.stringify(lbFallbacks))}" data-fallback-idx="0" class="max-h-[75vh] object-contain" /></div>
+        </div>
+      </div>
+    `;
+  }
+
+  // Full Renter Profile & Theme Modal
+  if (state.profileModalOpen) {
+    html += `
+      <div class="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto" data-close-overlay="profile-modal">
+        <div class="w-full max-w-2xl my-auto" onclick="event.stopPropagation()">
+          ${renderManageProfileCard({ isModal: true })}
+        </div>
+      </div>
+    `;
+  }
+
+  return html;
+}
+
+/* ======================================================================
+ * LOGGED-IN PORTAL SHELL (SIDEBAR, HEADERS, BOTTOM NAV & DRAWER)
+ * ==================================================================== */
+export function renderPortal() {
+  const s = state.session;
+  const latest = state.bills[0] || null;
+  const propName = latest?.propertyName || state.property?.name || state.flat?.propertyName || s.assignedProperty || "KirayaHub";
+  const flatName = latest?.flatName || state.flat?.flatName || state.flat?.flatNumber || s.assignedFlat || `Room ${s.uniqueId}`;
+  const renterName = latest?.renterName || state.flat?.renterName || s.name || "Renter";
+  const initials = getInitials(renterName);
+
+  const unreadChat =
+    countUnreadAdminMessages(state.chatMessages, s.uniqueId) ||
+    Number(state.chatRoom?.unreadCountByRole?.renter || 0);
+  const unreadNotifs = state.notifications.filter((n) => !state.readNotifIds.has(n.id)).length;
+
+  const tabLabels = {
+    dashboard: "Home",
+    "upload-photo": "Meter Photos",
+    payment: "Pay Rent",
+    receipt: "Receipts",
+    profile: "My Profile & Account",
+    maintenance: "Maintenance",
+    "download-app": "App Download",
+    "manage-profile": "My Profile & Account",
+  };
+  const currentLabel = tabLabels[state.activeTab] || "Home";
+
+  const sidebarNav = [
+    { type: "tab", id: "dashboard", label: "Home", icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>` },
+    { type: "tab", id: "payment", label: "Pay Rent", icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>` },
+    { type: "tab", id: "upload-photo", label: "Meter Photos", icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>` },
+    { type: "tab", id: "receipt", label: "Receipts", icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 17.5v-11"/></svg>` },
+    { type: "tab", id: "maintenance", label: "Maintenance", icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>` },
+    { type: "action", action: "open-chat", label: "Admin Chat", badge: unreadChat, icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>` },
+    { type: "action", action: "open-notifs", label: "Notices", badge: unreadNotifs, icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>` },
+    { type: "tab", id: "download-app", label: "App Download", icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>` },
+    { type: "tab", id: "profile", label: "My Profile & Account", icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>` },
+  ];
+
+  const isTabActive = (id) =>
+    id === "profile"
+      ? state.activeTab === "profile" || state.activeTab === "manage-profile"
+      : state.activeTab === id;
+
+  const isDataLoading = Boolean(
+    state.loadingWorkspace ||
+      state.uploadingSlot ||
+      state.chatSending ||
+      state.utrFeedback.busy ||
+      state.maintFeedback.busy ||
+      state.passwordFeedback.busy ||
+      state.profileFeedback.busy
+  );
+
+  const mobileTabs = [
+    { id: "dashboard", label: "Home", icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>` },
+    { id: "payment", label: "Pay", icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/></svg>` },
+    { id: "upload-photo", label: "Meters", icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>` },
+    { id: "profile", label: "Profile", icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>` },
+  ];
+
+  const renderNavItem = (item) => {
+    const active = item.type === "tab" && isTabActive(item.id);
+    const attr = item.type === "tab" ? `data-tab="${item.id}"` : `data-action="${item.action}"`;
+    return `
+      <button type="button" ${attr} class="w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition cursor-pointer ${active ? "bg-white text-[#0F4C4C] font-semibold shadow-xs" : "text-teal-50/85 hover:bg-white/10 hover:text-white"}">
+        <span class="flex items-center gap-3 min-w-0">
+          ${item.icon}
+          <span class="truncate">${esc(item.label)}</span>
+        </span>
+        ${item.badge ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${active ? "bg-[#0F4C4C] text-white" : "bg-amber-400 text-slate-950"}">${item.badge}</span>` : ""}
+      </button>
+    `;
+  };
+
+  return `
+    <div class="relative min-h-screen flex bg-[#F3F6F8]">
+      <!-- DESKTOP FIXED LEFT SIDEBAR (#0F4C4C) -->
+      <aside class="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 kh-sidebar text-white z-30 shadow-xl">
+        <div class="h-16 px-5 border-b border-white/10 flex items-center gap-3">
+          ${brandIconHtml("sm")}
+          <div>
+            <p class="font-display font-bold text-base text-white tracking-tight">KirayaHub</p>
+            <p class="text-[10px] uppercase tracking-[0.14em] text-teal-200/80 font-semibold">Renter Portal</p>
+          </div>
+        </div>
+
+        <nav aria-label="Primary navigation" class="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+          ${sidebarNav.map(renderNavItem).join("")}
+        </nav>
+
+        <!-- Compact Pinned User Pill at Bottom -->
+        <div class="p-3 border-t border-white/10 space-y-2">
+          <button type="button" data-tab="profile" class="w-full rounded-xl bg-white/10 hover:bg-white/15 px-3 py-2.5 flex items-center gap-3 text-left transition cursor-pointer">
+            <span class="h-9 w-9 rounded-full bg-white text-[#0F4C4C] font-display font-bold text-xs flex items-center justify-center shrink-0">${esc(initials)}</span>
+            <div class="min-w-0 flex-1">
+              <p class="text-xs font-bold text-white truncate">${esc(renterName)}</p>
+              <p class="text-[11px] text-teal-100/80 truncate">${esc(flatName)} &middot; ${esc(propName)}</p>
+            </div>
+          </button>
+          <button type="button" data-action="logout" class="w-full px-3 py-2 rounded-xl text-xs font-semibold text-teal-100/85 hover:bg-white/10 hover:text-white flex items-center justify-center gap-2 transition cursor-pointer">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg>
+            <span>Sign Out</span>
+          </button>
+        </div>
+      </aside>
+
+      <div class="relative z-10 flex-1 lg:pl-64 flex flex-col min-w-0">
+        <!-- DESKTOP CLEAN WHITE TOP HEADER BAR -->
+        <header class="no-print hidden lg:flex sticky top-0 z-30 h-16 bg-white border-b border-slate-200/80 px-8 items-center justify-between gap-4">
+          ${isDataLoading ? `<div class="kh-header-loader" role="progressbar" aria-label="Loading data" aria-busy="true"><div class="kh-header-loader-bar"></div></div>` : ""}
+          <div class="min-w-0">
+            <p class="font-display text-sm font-bold text-slate-900 truncate">
+              Welcome back, ${esc(renterName)} <span class="font-normal text-slate-500">&middot; ${esc(propName)} &middot; ${esc(flatName)}</span>
+            </p>
+            <p class="text-[11px] text-slate-500 truncate">${esc(currentLabel)}</p>
+          </div>
+
+          <div class="relative flex items-center gap-2.5 shrink-0">
+            <button type="button" data-action="open-notifs" aria-label="Notices" class="relative h-10 w-10 rounded-full border border-slate-200 bg-[#F3F6F8] hover:bg-slate-200/70 text-slate-700 flex items-center justify-center cursor-pointer transition">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+              ${unreadNotifs ? `<span class="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-amber-500"></span>` : ""}
+            </button>
+            <button type="button" data-action="open-contact" aria-label="Contact Landlord" class="h-10 w-10 rounded-full border border-slate-200 bg-[#F3F6F8] hover:bg-slate-200/70 text-slate-700 flex items-center justify-center cursor-pointer transition">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+            </button>
+            <button type="button" data-action="toggle-profile-menu" aria-label="Open Profile Menu" aria-expanded="${state.profileMenuOpen ? "true" : "false"}" class="h-10 pl-1.5 pr-3 rounded-full border border-slate-200 bg-[#F3F6F8] hover:bg-slate-200/70 inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer transition">
+              <span class="h-7 w-7 rounded-full bg-[#0F4C4C] text-white font-display font-bold text-[11px] flex items-center justify-center shrink-0">${esc(initials)}</span>
+              <span class="max-w-[110px] truncate">${esc(renterName)}</span>
+            </button>
+
+            ${
+              state.profileMenuOpen
+                ? `
+              <div class="fixed inset-0 z-40" data-close-overlay="profile-menu"></div>
+              <div class="absolute right-0 top-[calc(100%+10px)] w-72 rounded-2xl bg-white border border-slate-200 shadow-xl p-3 z-50 text-slate-900" onclick="event.stopPropagation()">
+                <div class="rounded-xl bg-[#F3F6F8] p-3 flex items-center gap-3">
+                  <div class="h-11 w-11 rounded-full bg-[#0F4C4C] text-white font-display font-bold text-sm flex items-center justify-center shrink-0">${esc(initials)}</div>
+                  <div class="min-w-0">
+                    <p class="font-display text-sm font-bold text-slate-900 truncate">${esc(renterName)}</p>
+                    <p class="font-mono text-xs text-slate-500 truncate">@${esc(s.username || s.uniqueId)} &middot; ${esc(s.uniqueId)}</p>
+                  </div>
+                </div>
+                <button type="button" data-action="open-full-profile" class="w-full mt-2 px-3 py-2.5 rounded-xl hover:bg-slate-50 flex items-center justify-between text-xs font-semibold text-slate-800 cursor-pointer">
+                  <span>My Profile &amp; Account</span>
+                  <span>&rarr;</span>
+                </button>
+                <button type="button" data-action="logout" class="w-full mt-1 px-3 py-2.5 rounded-xl hover:bg-red-50 flex items-center justify-between text-xs font-semibold text-red-600 cursor-pointer">
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            `
+                : ""
+            }
+          </div>
+        </header>
+
+        <!-- MOBILE SUB-PAGE TOP HEADER (Shown on mobile sub-pages when not on Home Hero) -->
+        ${
+          state.activeTab !== "dashboard"
+            ? `
+          <header class="no-print lg:hidden sticky top-0 z-30 kh-hero-teal text-white px-4 h-14 flex items-center justify-between gap-2 shadow-sm">
+            ${isDataLoading ? `<div class="kh-header-loader" role="progressbar" aria-label="Loading data" aria-busy="true"><div class="kh-header-loader-bar"></div></div>` : ""}
+            <div class="flex items-center gap-2.5 min-w-0">
+              <button type="button" data-action="toggle-mobile-menu" aria-label="Open menu" class="h-9 w-9 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center shrink-0 cursor-pointer">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
+              </button>
+              <h1 class="font-display text-base font-bold truncate">${esc(currentLabel)}</h1>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" data-action="open-notifs" aria-label="Notices" class="relative h-9 w-9 rounded-full bg-white/10 flex items-center justify-center cursor-pointer">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+                ${unreadNotifs ? `<span class="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-amber-400"></span>` : ""}
+              </button>
+              <button type="button" data-action="open-chat" aria-label="Admin Chat" class="relative h-9 w-9 rounded-full bg-white/10 flex items-center justify-center cursor-pointer">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>
+                ${unreadChat ? `<span class="absolute top-1 right-1 h-2 w-2 rounded-full bg-rose-400"></span>` : ""}
+              </button>
+              <button type="button" data-tab="profile" aria-label="Profile" class="h-9 w-9 rounded-full bg-white text-[#0F4C4C] font-display font-bold text-xs flex items-center justify-center cursor-pointer">${esc(initials)}</button>
+            </div>
+          </header>
+        `
+            : ""
+        }
+
+        <main class="flex-1 px-4 sm:px-6 lg:px-8 pt-5 pb-28 lg:pb-12 max-w-6xl w-full mx-auto">
+          ${renderActiveTab()}
+        </main>
+
+        <!-- MOBILE FLOATING 4-TAB PILL NAVIGATION BAR -->
+        <nav aria-label="Bottom navigation" class="no-print lg:hidden fixed bottom-3 left-1/2 -translate-x-1/2 z-30 p-1.5 rounded-full kh-floating-bottom-nav flex items-center gap-1 max-w-[calc(100vw-24px)]">
+          ${mobileTabs
+            .map((t) => {
+              const active = isTabActive(t.id);
+              return `
+                <button type="button" data-tab="${t.id}" aria-current="${active ? "page" : "false"}" class="min-h-[44px] px-3.5 sm:px-5 rounded-full inline-flex items-center justify-center gap-1.5 font-display text-xs sm:text-sm font-semibold transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer ${active ? "kh-bottom-tab-active" : "kh-bottom-tab-inactive"}">
+                  ${t.icon}
+                  <span>${esc(t.label)}</span>
+                </button>
+              `;
+            })
+            .join("")}
+        </nav>
+      </div>
+
+      <!-- MOBILE HAMBURGER NAVIGATION DRAWER -->
+      ${
+        state.mobileMenuOpen
+          ? `
+        <div class="fixed inset-0 z-50 lg:hidden bg-slate-950/50 flex" data-action="close-mobile-menu">
+          <div class="w-72 kh-sidebar text-white h-full p-4 flex flex-col justify-between shadow-2xl" onclick="event.stopPropagation()"><div class="space-y-4 overflow-y-auto">
+              <div class="flex items-center justify-between pb-3 border-b border-white/10">
+                <div class="flex items-center gap-2.5">
+                  ${brandIconHtml("sm")}
+                  <div><p class="font-display font-bold text-base">KirayaHub</p><p class="text-[10px] text-teal-100/80">${esc(propName)} &middot; ${esc(flatName)}</p></div>
+                </div>
+                <button type="button" data-action="close-mobile-menu" class="h-8 w-8 rounded-lg bg-white/10 text-white flex items-center justify-center text-xs cursor-pointer">✕</button>
+              </div>
+              <nav class="space-y-1">
+                ${sidebarNav.map(renderNavItem).join("")}
+              </nav>
+            </div>
+            <div class="pt-3 border-t border-white/10">
+              <button type="button" data-action="logout" class="w-full px-3 py-2.5 rounded-xl text-sm font-semibold text-white bg-white/10 hover:bg-white/20 cursor-pointer">Sign Out</button>
+            </div>
+          </div>
+        </div>
+      `
+          : ""
+      }
+    </div>
+    ${renderOverlays()}
+  `;
+}
