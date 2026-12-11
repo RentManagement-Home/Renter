@@ -1,0 +1,5 @@
+{
+  "name": "KirayaHub — Renter Portal",
+  "description": "KirayaHub Renter Portal for viewing rent bills, submitting payments, uploading meter photos, and contacting property management.",
+  "requestFramePermissions": []
+}

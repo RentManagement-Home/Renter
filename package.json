@@ -1,0 +1,13 @@
+{
+  "name": "kirayahub-renter-portal",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node --check server.js && node --check js/api-drive.js && node --check js/app.js && node --check js/auth-session.js && node --check js/chat.js && node --check js/config.js && node --check js/firebase-sync.js && node --check js/payment-rose.js && node --check js/state-router.js && node --check js/utils.js && node --check js/views.js",
+    "lint": "node --check server.js && node --check js/api-drive.js && node --check js/app.js && node --check js/auth-session.js && node --check js/chat.js && node --check js/config.js && node --check js/firebase-sync.js && node --check js/payment-rose.js && node --check js/state-router.js && node --check js/utils.js && node --check js/views.js",
+    "test": "node --test server.test.mjs"
+  }
+}
