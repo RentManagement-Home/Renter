@@ -280,3 +280,253 @@ html[data-theme="dark"] .kh-toast-close:hover {
     animation: none !important;
   }
 }
+
+/* ======================================================================
+ * MONTHLY RENT STATEMENT RECEIPT MODAL
+ * ==================================================================== */
+.kh-receipt-modal-shell,
+html[data-theme="dark"] .kh-receipt-modal-shell {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(15, 76, 76, 0.16) !important;
+  border-radius: 26px;
+}
+
+.kh-receipt-toolbar,
+html[data-theme="dark"] .kh-receipt-toolbar {
+  background: #0a2a31 !important;
+  color: #f8fafc !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12) !important;
+}
+
+.kh-receipt-sheet,
+html[data-theme="dark"] .kh-receipt-sheet {
+  background:
+    radial-gradient(circle at 90% 10%, rgba(20, 184, 166, 0.08) 0%, rgba(20, 184, 166, 0) 42%),
+    linear-gradient(180deg, #eff6f6 0%, #f3f8f8 55%, #edf5f5 100%) !important;
+  color: #0f172a !important;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.kh-receipt-header {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(118deg, #092a33 0%, #0e4a4e 52%, #157a72 100%);
+  color: #ffffff;
+}
+
+.kh-receipt-header::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 14% 85%, rgba(255, 255, 255, 0.08) 0%, transparent 45%),
+    radial-gradient(circle at 78% 12%, rgba(94, 234, 212, 0.14) 0%, transparent 42%);
+  pointer-events: none;
+}
+
+.kh-receipt-header-dots {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  width: 72px;
+  height: 52px;
+  background-image: radial-gradient(rgba(153, 246, 228, 0.42) 1.5px, transparent 1.5px);
+  background-size: 10px 10px;
+  pointer-events: none;
+  opacity: 0.7;
+}
+
+.kh-receipt-id-chip {
+  background: rgba(255, 255, 255, 0.13);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #eefcf9;
+}
+
+.kh-receipt-month-pill {
+  background: linear-gradient(95deg, #f8bf2e 0%, #f3a61e 100%);
+  color: #0f2228;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+}
+
+.kh-receipt-summary-bar,
+html[data-theme="dark"] .kh-receipt-summary-bar {
+  background: #ffffff !important;
+  border: 1px solid #d9e9e8 !important;
+  box-shadow: 0 6px 18px rgba(11, 58, 58, 0.06);
+  color: #0f172a !important;
+}
+
+.kh-receipt-ribbon-wrap {
+  position: relative;
+  padding: 0 10px;
+}
+
+.kh-receipt-ribbon-tail-left {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 58%;
+  background: linear-gradient(180deg, #16857f 0%, #0e6361 100%);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 36% 50%);
+  z-index: 0;
+}
+
+.kh-receipt-ribbon-tail-right {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 58%;
+  background: linear-gradient(180deg, #f7ad26 0%, #ee5b68 100%);
+  clip-path: polygon(0 0, 100% 0, 64% 50%, 100% 100%, 0 100%);
+  z-index: 0;
+}
+
+.kh-receipt-ribbon-border {
+  position: relative;
+  z-index: 1;
+  padding: 3px;
+  border-radius: 18px;
+  background: linear-gradient(90deg, #0e7c79 0%, #15998c 32%, #ea6379 72%, #f7b729 100%);
+  box-shadow: 0 10px 26px rgba(14, 74, 78, 0.13);
+}
+
+.kh-receipt-ribbon-inner,
+html[data-theme="dark"] .kh-receipt-ribbon-inner {
+  background: linear-gradient(95deg, #f7fcfc 0%, #ffffff 52%, #fffcf6 100%) !important;
+  border-radius: 15px;
+  color: #0f172a !important;
+}
+
+.kh-receipt-amount-hero {
+  color: #101d31 !important;
+  text-shadow: 2px 2px 0 rgba(247, 183, 41, 0.34), -1px 1px 0 rgba(235, 77, 94, 0.22);
+}
+
+.kh-receipt-breakdown-pill,
+html[data-theme="dark"] .kh-receipt-breakdown-pill {
+  background: #edf4f5 !important;
+  border: 1px solid #d5e5e7 !important;
+  color: #16373d !important;
+}
+
+.kh-receipt-ticket,
+html[data-theme="dark"] .kh-receipt-ticket {
+  position: relative;
+  background: #ffffff !important;
+  border: 1px solid #d9e9e8 !important;
+  border-radius: 18px;
+  box-shadow: 0 8px 24px rgba(11, 58, 58, 0.06);
+  color: #0f172a !important;
+}
+
+.kh-receipt-charge-row,
+html[data-theme="dark"] .kh-receipt-charge-row {
+  background: linear-gradient(90deg, #fafdfd 0%, #ffffff 100%) !important;
+  border: 1px solid #dce8ea !important;
+  border-radius: 13px;
+}
+
+.kh-receipt-perforation {
+  position: relative;
+  border-top: 2px dashed #c8dadd;
+}
+
+@media (min-width: 640px) {
+  .kh-receipt-perforation {
+    border-top: none;
+    border-left: 2px dashed #c8dadd;
+  }
+  .kh-receipt-perforation::before,
+  .kh-receipt-perforation::after {
+    content: "";
+    position: absolute;
+    left: -11px;
+    width: 20px;
+    height: 20px;
+    border-radius: 9999px;
+    background: #eff6f6;
+    border: 1px solid #d9e9e8;
+    z-index: 2;
+  }
+  .kh-receipt-perforation::before {
+    top: -11px;
+  }
+  .kh-receipt-perforation::after {
+    bottom: -11px;
+  }
+}
+
+.kh-receipt-qr-frame {
+  position: relative;
+  padding: 12px;
+  background: #ffffff;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.kh-receipt-qr-corner {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-color: #475569;
+  border-style: solid;
+  pointer-events: none;
+}
+.kh-receipt-qr-tl {
+  top: 0;
+  left: 0;
+  border-width: 3px 0 0 3px;
+  border-top-left-radius: 12px;
+}
+.kh-receipt-qr-tr {
+  top: 0;
+  right: 0;
+  border-width: 3px 3px 0 0;
+  border-top-right-radius: 12px;
+}
+.kh-receipt-qr-bl {
+  bottom: 0;
+  left: 0;
+  border-width: 0 0 3px 3px;
+  border-bottom-left-radius: 12px;
+}
+.kh-receipt-qr-br {
+  bottom: 0;
+  right: 0;
+  border-width: 0 3px 3px 0;
+  border-bottom-right-radius: 12px;
+}
+
+.kh-receipt-upi-badges,
+html[data-theme="dark"] .kh-receipt-upi-badges {
+  background: #f5f9fa !important;
+  border: 1px solid #e1ecef !important;
+  border-radius: 10px;
+}
+
+.kh-receipt-muted,
+html[data-theme="dark"] .kh-receipt-muted {
+  color: #5b6b7b !important;
+}
+
+.kh-receipt-ink,
+html[data-theme="dark"] .kh-receipt-ink {
+  color: #0f172a !important;
+}
+
+@media print {
+  .kh-receipt-sheet {
+    max-height: none !important;
+    overflow: visible !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+}

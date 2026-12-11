@@ -22,6 +22,7 @@ import {
   resolveChatBubbleContent,
 } from "./chat.js";
 import { renderPaymentRoseCardHtml } from "./payment-rose.js";
+import { computeReceiptSummary } from "./receipt-helpers.js";
 
 /* ======================================================================
  * BRANDING & LOGIN VIEW
@@ -1176,69 +1177,328 @@ export function renderOverlays() {
   if (state.selectedReceipt) {
     const b = state.selectedReceipt;
     const upiId = b.upiId || state.property?.upiId || "";
-    const settled = Number(b.closingBalance || 0) <= 0;
     const billMonthYear = formatBillMonthYear(b);
-    const upiUri = buildUpiUri(upiId, b.upiDisplayName || state.property?.upiDisplayName || b.propertyName, b.closingBalance, `Rent ${billMonthYear}`);
-    const renderUtilityBreakdown = (u) => {
-      const prev = Number(u?.prevReading ?? 0);
-      const curr = Number(u?.currentReading ?? 0);
-      const units = Number(u?.units ?? 0);
-      const rate = Number(u?.ratePerUnit ?? 0);
-      const addl = Number(u?.additionalCharge ?? 0);
-      return `
-        <div class="mt-1 space-y-0.5 text-[11px] leading-snug font-mono text-slate-500 tabular-nums">
-          <div>Prev: ${esc(prev)} | Curr: ${esc(curr)}</div>
-          <div>Consumed: ${esc(units)} U (₹${esc(rate)}/U)</div>
-          <div>Addl Charge: +₹${esc(addl)}</div>
-        </div>
-      `;
-    };
+    const rs = computeReceiptSummary(b, state.property, state.flat);
+    const upiUri = buildUpiUri(
+      upiId,
+      b.upiDisplayName || state.property?.upiDisplayName || b.propertyName || "KirayaHub",
+      rs.payableAmount > 0 ? rs.payableAmount : rs.grandTotal,
+      `Rent ${billMonthYear}`
+    );
+
+    const apartmentIllustrationSvg = `
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 116 96" class="h-20 w-24 sm:h-[86px] sm:w-[104px] shrink-0" aria-hidden="true">
+        <!-- Ground line -->
+        <rect x="6" y="88" width="104" height="4" rx="2" fill="#4aaea8" opacity="0.55"/>
+        <!-- Left tree -->
+        <rect x="13" y="76" width="3" height="12" rx="1" fill="#0d2930"/>
+        <ellipse cx="14.5" cy="70" rx="6.5" ry="9" fill="#52b788" stroke="#0d2930" stroke-width="2"/>
+        <!-- Right tree -->
+        <rect x="99" y="76" width="3" height="12" rx="1" fill="#0d2930"/>
+        <ellipse cx="100.5" cy="71" rx="5.5" ry="8.5" fill="#52b788" stroke="#0d2930" stroke-width="2"/>
+        <!-- Left coral wing -->
+        <rect x="20" y="23" width="22" height="65" rx="2" fill="#e9785c" stroke="#0d2930" stroke-width="2.2"/>
+        <rect x="20" y="20" width="24" height="5" rx="1.5" fill="#f4b393" stroke="#0d2930" stroke-width="2"/>
+        <g fill="#f8fafc" stroke="#0d2930" stroke-width="1.8">
+          <rect x="25" y="30" width="12" height="8" rx="1.2"/>
+          <rect x="25" y="42" width="12" height="8" rx="1.2"/>
+          <rect x="25" y="54" width="12" height="8" rx="1.2"/>
+          <rect x="25" y="66" width="12" height="8" rx="1.2"/>
+          <rect x="26" y="77" width="10" height="7" rx="1.2"/>
+        </g>
+        <!-- Main center tower -->
+        <rect x="42" y="12" width="36" height="76" rx="2" fill="#f1f8f7" stroke="#0d2930" stroke-width="2.2"/>
+        <rect x="39" y="9" width="42" height="5.5" rx="1.5" fill="#7fd3cc" stroke="#0d2930" stroke-width="2"/>
+        <!-- Center tower windows -->
+        <g fill="#9adbd5" stroke="#0d2930" stroke-width="1.8">
+          <rect x="48" y="20" width="9" height="10" rx="1.2"/>
+          <rect x="63" y="20" width="9" height="10" rx="1.2"/>
+          <rect x="48" y="34" width="9" height="10" rx="1.2"/>
+          <rect x="63" y="34" width="9" height="10" rx="1.2"/>
+          <rect x="48" y="48" width="9" height="10" rx="1.2"/>
+          <rect x="63" y="48" width="9" height="10" rx="1.2"/>
+          <rect x="48" y="62" width="9" height="10" rx="1.2"/>
+          <rect x="63" y="62" width="9" height="10" rx="1.2"/>
+        </g>
+        <!-- Ground floor doorway -->
+        <rect x="52" y="75" width="16" height="13" rx="1.5" fill="#67bfb8" stroke="#0d2930" stroke-width="2"/>
+        <line x1="60" y1="75" x2="60" y2="88" stroke="#0d2930" stroke-width="1.8"/>
+        <!-- Right warm tan wing -->
+        <rect x="78" y="26" width="17" height="62" rx="2" fill="#f3c58b" stroke="#0d2930" stroke-width="2.2"/>
+        <rect x="77" y="23" width="19" height="4.5" rx="1.2" fill="#7fd3cc" stroke="#0d2930" stroke-width="1.8"/>
+        <g fill="#e7f5f4" stroke="#0d2930" stroke-width="1.7">
+          <rect x="83" y="33" width="7" height="9" rx="1"/>
+          <rect x="83" y="46" width="7" height="9" rx="1"/>
+          <rect x="83" y="59" width="7" height="9" rx="1"/>
+          <rect x="83" y="72" width="7" height="10" rx="1"/>
+        </g>
+      </svg>
+    `;
+
+    const chargeRows = [
+      {
+        title: "Base Monthly Rent",
+        sub: `Fixed flat rent for ${billMonthYear}`,
+        amount: formatINR(rs.baseRent),
+        amountClass: "kh-receipt-ink",
+        bg: "#f28b42",
+        icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4.5 w-4.5 text-white" viewBox="0 0 24 24" fill="currentColor"><path d="M11.47 3.841a.75.75 0 0 1 1.06 0l8.69 8.69a.75.75 0 1 0 1.06-1.061l-8.689-8.69a2.25 2.25 0 0 0-3.182 0l-8.69 8.69a.75.75 0 1 0 1.061 1.06l8.69-8.689Z"/><path d="m12 5.432 8.159 8.159c.03.03.06.058.091.086v6.198c0 1.035-.84 1.875-1.875 1.875H15a.75.75 0 0 1-.75-.75v-4.5a.75.75 0 0 0-.75-.75h-3a.75.75 0 0 0-.75.75V21a.75.75 0 0 1-.75.75H5.625a1.875 1.875 0 0 1-1.875-1.875v-6.198a2.29 2.29 0 0 0 .091-.086L12 5.432Z"/></svg>`,
+      },
+      {
+        title: "Electricity",
+        sub: rs.elecSubline,
+        amount: formatINR(rs.elecCharge),
+        amountClass: "kh-receipt-ink",
+        bg: "#f7c42d",
+        icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4.5 w-4.5 text-white" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M14.615 1.595a.75.75 0 0 1 .359.852L12.982 9.75h7.268a.75.75 0 0 1 .548 1.262l-10.5 11.25a.75.75 0 0 1-1.272-.71l1.992-7.302H3.75a.75.75 0 0 1-.548-1.262l10.5-11.25a.75.75 0 0 1 .913-.143Z" clip-rule="evenodd"/></svg>`,
+      },
+      {
+        title: "PNG Gas",
+        sub: rs.pngSubline,
+        amount: formatINR(rs.pngCharge),
+        amountClass: "kh-receipt-ink",
+        bg: "#3982f6",
+        icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4.5 w-4.5 text-white" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M12.963 2.286a.75.75 0 0 0-1.071-.136 9.742 9.742 0 0 0-3.539 6.176 7.547 7.547 0 0 1-1.705-1.715.75.75 0 0 0-1.152-.082A9 9 0 1 0 15.68 4.534a7.46 7.46 0 0 1-2.717-2.248ZM15.75 14.25a3.75 3.75 0 1 1-7.313-1.172c.628.465 1.35.81 2.133 1a5.99 5.99 0 0 1 1.925-3.546 3.75 3.75 0 0 1 3.255 3.718Z" clip-rule="evenodd"/></svg>`,
+      },
+      {
+        title: "Water",
+        sub: rs.waterSubline,
+        amount: formatINR(rs.waterCharge),
+        amountClass: "kh-receipt-ink",
+        bg: "#21b5ce",
+        icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4.5 w-4.5 text-white" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.25c-1.8 2.45-6.75 7.9-6.75 12a6.75 6.75 0 1 0 13.5 0c0-4.1-4.95-9.55-6.75-12Zm-2.62 12.6a.75.75 0 0 1 .93.51 2.63 2.63 0 0 0 2.52 1.89.75.75 0 0 1 0 1.5 4.13 4.13 0 0 1-3.96-2.97.75.75 0 0 1 .51-.93Z"/></svg>`,
+      },
+      {
+        title: "Additional Charge / Late Fee",
+        sub: rs.additionalNote,
+        amount: formatINR(rs.additionalCharge),
+        amountClass: "kh-receipt-ink",
+        bg: "#9365ef",
+        icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4.5 w-4.5 text-white" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M12 2.25c-5.385 0-9.75 4.365-9.75 9.75s4.365 9.75 9.75 9.75 9.75-4.365 9.75-9.75S17.385 2.25 12 2.25ZM12.75 6a.75.75 0 0 0-1.5 0v6c0 .414.336.75.75.75h4.5a.75.75 0 0 0 0-1.5h-3.75V6Z" clip-rule="evenodd"/></svg>`,
+      },
+      {
+        title: "Carry-Forward Balance",
+        sub: "Carried forward from prior month",
+        amount: rs.carryForward > 0 ? `+${formatINR(rs.carryForward)}` : formatINR(rs.carryForward),
+        amountClass: rs.carryForward > 0 ? "text-[#e14d5c]" : "kh-receipt-ink",
+        bg: "#ee4e64",
+        icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4.5 w-4.5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>`,
+      },
+    ];
+
+    if (rs.paidAmount > 0) {
+      chargeRows.push({
+        title: "Amount Paid",
+        sub: "Verified payments credited",
+        amount: `-${formatINR(rs.paidAmount)}`,
+        amountClass: "text-[#15803d]",
+        bg: "#16a34a",
+        icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4.5 w-4.5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`,
+      });
+    }
+
+    const upiLogoSvg = `
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 94 30" class="h-6 w-auto mx-auto" aria-label="UPI">
+        <text x="4" y="23" font-family="DM Sans, Arial, sans-serif" font-style="italic" font-weight="800" font-size="25" letter-spacing="0.5" fill="#6b7280">UPI</text>
+        <polygon points="62,4 75,15 62,26 67,15" fill="#f37021"/>
+        <polygon points="72,4 85,15 72,26 77,15" fill="#098e46"/>
+      </svg>
+    `;
+
     html += `
-      <div class="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4 overflow-y-auto" data-close-overlay="receipt">
-        <div class="w-full max-w-2xl bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
-          <div class="no-print px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex justify-between items-center">
-            <span class="font-display text-sm font-bold">Rent Receipt · ${esc(billMonthYear)}</span>
-            <div class="flex gap-2">
-              <button onclick="window.print()" class="px-3 py-1.5 rounded-lg bg-[#0F766E] text-white text-xs font-semibold cursor-pointer">Print</button>
-              <button data-close-overlay="receipt" class="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold cursor-pointer">Close</button>
+      <div class="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-[2px] flex items-center justify-center p-2 sm:p-3 overflow-y-auto" data-close-overlay="receipt">
+        <div class="kh-receipt-modal-shell w-full max-w-[750px] shadow-2xl overflow-hidden my-auto" onclick="event.stopPropagation()">
+          <!-- Compact Print & Close Action Bar -->
+          <div class="no-print kh-receipt-toolbar px-4 sm:px-5 py-2 flex justify-between items-center gap-3">
+            <span class="font-display text-xs sm:text-sm font-semibold tracking-wide text-teal-50 truncate">Rent Receipt &middot; ${esc(billMonthYear)}</span>
+            <div class="flex items-center gap-2 shrink-0">
+              <button type="button" data-close-overlay="receipt" class="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 border border-white/20 text-white text-xs font-semibold cursor-pointer transition whitespace-nowrap">Close</button>
             </div>
           </div>
-          <div id="printable-receipt-sheet" class="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
-            <div class="flex justify-between border-b border-slate-200 pb-4">
-              <div>
-                <p class="text-xs font-semibold uppercase tracking-widest text-[#0F766E]">KirayaHub Official Rent Receipt</p>
-                <h2 class="font-display text-xl font-bold mt-1">${esc(b.propertyName || state.property?.name || "KirayaHub")}</h2>
-              </div>
-              <div class="text-right">
-                <span class="px-2.5 py-0.5 rounded-md text-xs font-semibold border ${settled ? "bg-emerald-50 text-emerald-800 border-emerald-200" : "bg-red-50 text-red-800 border-red-200"}">${settled ? "Settled" : `Due ${formatINR(b.closingBalance)}`}</span>
-                <p class="font-mono text-xs text-slate-600 mt-1">#${esc(b.id)}</p>
+
+          <!-- Printable Statement Sheet -->
+          <div id="printable-receipt-sheet" class="kh-receipt-sheet max-h-[90vh] overflow-y-auto">
+            <!-- 1. Dark Teal Header Banner -->
+            <div class="kh-receipt-header px-5 sm:px-6 py-4 sm:py-[18px]">
+              <div class="kh-receipt-header-dots" aria-hidden="true"></div>
+              <div class="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+                <div class="flex items-center gap-3.5 min-w-0">
+                  ${apartmentIllustrationSvg}
+                  <div class="min-w-0">
+                    <h2 class="font-display text-xl sm:text-[25px] font-extrabold tracking-tight leading-[1.06] text-white uppercase">
+                      MONTHLY RENT<br/>STATEMENT
+                    </h2>
+                    <div class="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg kh-receipt-id-chip text-xs font-semibold">
+                      <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 shrink-0 text-teal-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>
+                      <span class="font-mono">Receipt: #${esc(b.id)}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="flex flex-row sm:flex-col items-start sm:items-end justify-between gap-2 shrink-0 sm:text-right">
+                  <div>
+                    <span class="kh-receipt-month-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-xl font-display text-xs sm:text-[13px] font-extrabold uppercase tracking-wide whitespace-nowrap">
+                      <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg>
+                      <span>${esc(billMonthYear.toUpperCase())}</span>
+                    </span>
+                    <p class="mt-1 text-xs font-medium text-teal-100/95 tabular-nums">Issued Date: ${esc(rs.issuedDate)}</p>
+                  </div>
+                  <div class="sm:mt-1.5 text-right">
+                    <p class="text-[11px] font-medium text-teal-200/85">Unit:</p>
+                    <p class="text-xs sm:text-sm font-bold text-white leading-snug">${esc(rs.unitLabel)}</p>
+                  </div>
+                </div>
               </div>
             </div>
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-              <div><p class="text-slate-400 font-semibold uppercase">Tenant</p><p class="font-semibold text-sm mt-0.5">${esc(b.renterName)}</p></div>
-              <div><p class="text-slate-400 font-semibold uppercase">Unique ID</p><p class="font-mono font-semibold text-sm mt-0.5">${esc(b.renterId || b.uniqueId)}</p></div>
-              <div><p class="text-slate-400 font-semibold uppercase">Flat</p><p class="font-semibold text-sm mt-0.5">${esc(b.flatName)}</p></div>
-              <div><p class="text-slate-400 font-semibold uppercase">Month</p><p class="font-semibold text-sm mt-0.5">${esc(billMonthYear)}</p></div>
-            </div>
-            <table class="w-full text-sm border border-slate-200 rounded-lg overflow-hidden">
-              <tbody class="divide-y divide-slate-100">
-                <tr><td class="px-4 py-2.5 font-medium">Base Rent</td><td class="px-4 py-2.5 text-right font-mono font-semibold">${formatINR(b.baseRent)}</td></tr>
-                <tr><td class="px-4 py-2.5 font-medium align-top"><div>Electricity</div>${renderUtilityBreakdown(b.electricity)}</td><td class="px-4 py-2.5 text-right font-mono font-semibold align-top">${formatINR(b.electricity?.charge)}</td></tr>
-                <tr><td class="px-4 py-2.5 font-medium align-top"><div>Water</div>${renderUtilityBreakdown(b.water)}</td><td class="px-4 py-2.5 text-right font-mono font-semibold align-top">${formatINR(b.water?.charge)}</td></tr>
-                <tr><td class="px-4 py-2.5 font-medium align-top"><div>PNG Gas</div>${renderUtilityBreakdown(b.pngGas)}</td><td class="px-4 py-2.5 text-right font-mono font-semibold align-top">${formatINR(b.pngGas?.charge)}</td></tr>
-              </tbody>
-            </table>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
-              <div class="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-1.5 text-sm">
-                <div class="flex justify-between"><span>Grand Total</span><strong class="font-mono">${formatINR(b.grandTotalBilled)}</strong></div>
-                <div class="flex justify-between"><span>Paid</span><strong class="font-mono text-emerald-700">${formatINR(b.totalAmountPaid)}</strong></div>
-                <div class="flex justify-between pt-2 border-t border-slate-200 font-bold"><span>Balance Due</span><span class="font-mono ${settled ? "text-emerald-700" : "text-red-700"}">${formatINR(b.closingBalance)}</span></div>
+
+            <!-- Statement Body -->
+            <div class="px-4 sm:px-5 py-3.5 space-y-3">
+              <!-- 2. Tenant / Account Status / Payment Mode Strip -->
+              <div class="kh-receipt-summary-bar rounded-2xl px-4 py-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-0 sm:divide-x sm:divide-slate-200/80">
+                <div class="flex items-center gap-3 sm:pr-4 min-w-0">
+                  <div class="h-9 w-9 rounded-full bg-[#e4f3f2] flex items-center justify-center shrink-0">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <circle cx="12" cy="8.2" r="3.6" fill="#4b5563"/>
+                      <path d="M5.2 19.2c1.1-3.2 3.8-4.7 6.8-4.7s5.7 1.5 6.8 4.7" fill="#0f766e"/>
+                    </svg>
+                  </div>
+                  <div class="min-w-0">
+                    <p class="text-[10.5px] font-semibold uppercase tracking-wider kh-receipt-muted">Tenant:</p>
+                    <p class="font-display text-sm sm:text-[15px] font-bold kh-receipt-ink truncate">${esc(b.renterName || state.session?.name || "Renter")}</p>
+                  </div>
+                </div>
+
+                <div class="flex items-center gap-3 sm:px-4 min-w-0">
+                  <div class="h-9 w-9 rounded-xl flex items-center justify-center shrink-0 ${rs.settled ? "bg-[#e7f7ee]" : "bg-[#fdecec]"}">
+                    ${
+                      rs.settled
+                        ? `<span class="h-5 w-5 rounded-full bg-[#16a34a] text-white inline-flex items-center justify-center"><svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>`
+                        : `<span class="h-5 w-5 rounded-full bg-[#eb4d5e] text-white inline-flex items-center justify-center font-bold text-xs">!</span>`
+                    }
+                  </div>
+                  <div class="min-w-0">
+                    <p class="text-[11px] font-medium kh-receipt-muted">Account Status:</p>
+                    <span class="mt-0.5 inline-block px-2.5 py-0.5 rounded-md text-xs font-bold text-white whitespace-nowrap ${rs.settled ? "bg-[#16a34a]" : "bg-[#eb4d5e]"}">
+                      ${rs.settled ? "Settled" : "Balance Due"}
+                    </span>
+                  </div>
+                </div>
+
+                <div class="flex items-center gap-3 sm:pl-4 min-w-0">
+                  <div class="h-9 w-9 rounded-xl bg-[#e4f4f2] flex items-center justify-center shrink-0 text-[#127973]">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h12A2.5 2.5 0 0 1 20 7.5V9h-4.5a3 3 0 0 0 0 6H20v1.5a2.5 2.5 0 0 1-2.5 2.5h-12A2.5 2.5 0 0 1 3 16.5v-9Z"/>
+                      <path d="M15.5 10.5H21a1 1 0 0 1 1 1v1a1 1 0 0 1-1 1h-5.5a1.5 1.5 0 0 1 0-3Z" opacity="0.72"/>
+                    </svg>
+                  </div>
+                  <div class="min-w-0">
+                    <p class="text-[11px] font-medium kh-receipt-muted">Payment Mode:</p>
+                    <p class="text-sm font-bold kh-receipt-ink truncate">${esc(rs.paymentMode)}</p>
+                  </div>
+                </div>
               </div>
-              ${
-                upiId
-                  ? `<div class="rounded-xl border border-slate-200 p-3.5 flex items-center gap-3"><canvas id="receipt-qr-canvas" data-upi-uri="${esc(upiUri)}"></canvas><div class="min-w-0 text-xs"><p class="font-semibold">Scan &amp; Pay UPI</p><p class="font-mono text-[11px] truncate">${esc(upiId)}</p></div></div>`
-                  : ""
-              }
+
+              <!-- 3. Signature Amount Payable Ribbon Banner -->
+              <div class="kh-receipt-ribbon-wrap">
+                <div class="kh-receipt-ribbon-tail-left" aria-hidden="true"></div>
+                <div class="kh-receipt-ribbon-tail-right" aria-hidden="true"></div>
+                <div class="kh-receipt-ribbon-border">
+                  <div class="kh-receipt-ribbon-inner px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div>
+                      <p class="font-display text-lg sm:text-[21px] font-extrabold uppercase tracking-tight leading-[1.1] ${rs.settled ? "text-[#137333]" : "text-[#0e5157]"}">
+                        ${rs.settled ? "BALANCE<br/>SETTLED" : "AMOUNT<br/>PAYABLE NOW"}
+                      </p>
+                    </div>
+                    <div class="sm:text-right">
+                      <p class="kh-receipt-amount-hero font-display text-4xl sm:text-[42px] font-extrabold leading-none tracking-tight tabular-nums">
+                        ${formatINR(rs.payableAmount)}
+                      </p>
+                      <div class="mt-1.5 inline-block px-3 py-0.5 rounded-full kh-receipt-breakdown-pill text-[11px] sm:text-xs font-semibold tabular-nums">
+                        ${esc(rs.breakdownText)}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 4. Split Ticket: Itemized Charges & UPI QR Scanner -->
+              <div class="kh-receipt-ticket overflow-hidden grid grid-cols-1 sm:grid-cols-12">
+                <!-- Left Column: Itemized Charges -->
+                <div class="sm:col-span-7 p-3.5 sm:p-4">
+                  <h3 class="font-display text-xs sm:text-[13px] font-extrabold uppercase tracking-wider kh-receipt-ink mb-2.5">
+                    ITEMIZED CHARGES
+                  </h3>
+                  <div class="space-y-2">
+                    ${chargeRows
+                      .map(
+                        (row) => `
+                          <div class="kh-receipt-charge-row px-3 py-2 flex items-center justify-between gap-2.5">
+                            <div class="flex items-center gap-2.5 min-w-0">
+                              <span class="h-8 w-8 rounded-[9px] flex items-center justify-center shrink-0 shadow-xs" style="background-color: ${row.bg};">
+                                ${row.icon}
+                              </span>
+                              <div class="min-w-0">
+                                <p class="text-[13px] font-bold kh-receipt-ink leading-tight">${esc(row.title)}</p>
+                                <p class="text-[11px] kh-receipt-muted leading-snug mt-0.5 tabular-nums">${esc(row.sub)}</p>
+                              </div>
+                            </div>
+                            <span class="font-display text-sm font-extrabold tabular-nums shrink-0 ${row.amountClass}">
+                              ${esc(row.amount)}
+                            </span>
+                          </div>
+                        `
+                      )
+                      .join("")}
+                  </div>
+                </div>
+
+                <!-- Right Column: Scan to Pay via UPI -->
+                <div class="kh-receipt-perforation sm:col-span-5 p-3.5 sm:p-4 flex flex-col items-center justify-between text-center gap-2.5">
+                  <div class="w-full">
+                    <p class="font-display text-xs sm:text-[13px] font-extrabold uppercase tracking-wide kh-receipt-ink leading-tight">
+                      SCAN TO PAY<br/>INSTANTLY VIA
+                    </p>
+                    <div class="mt-1.5">${upiLogoSvg}</div>
+                  </div>
+
+                  ${
+                    upiId
+                      ? `
+                        <div class="flex flex-col items-center gap-1.5">
+                          <div class="kh-receipt-qr-frame">
+                            <span class="kh-receipt-qr-corner kh-receipt-qr-tl" aria-hidden="true"></span>
+                            <span class="kh-receipt-qr-corner kh-receipt-qr-tr" aria-hidden="true"></span>
+                            <span class="kh-receipt-qr-corner kh-receipt-qr-bl" aria-hidden="true"></span>
+                            <span class="kh-receipt-qr-corner kh-receipt-qr-br" aria-hidden="true"></span>
+                            <canvas id="receipt-qr-canvas" data-upi-uri="${esc(upiUri)}" class="block rounded-md"></canvas>
+                          </div>
+                          <p class="font-mono text-[10.5px] kh-receipt-muted truncate max-w-[200px]" title="${esc(upiId)}">${esc(upiId)}</p>
+                        </div>
+                      `
+                      : `
+                        <div class="my-2 px-4 py-6 rounded-xl border border-dashed border-slate-300 bg-slate-50 text-xs kh-receipt-muted">
+                          UPI QR not configured for this property yet.
+                        </div>
+                      `
+                  }
+
+                  <div class="w-full space-y-2">
+                    <div class="kh-receipt-upi-badges px-2 py-1 inline-flex items-center justify-center gap-2 flex-wrap">
+                      <span class="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#3c4043]"><span class="text-[#4285F4]">G</span><span>Pay</span></span>
+                      <span class="h-4 w-4 rounded-full bg-[#5f259f] text-white text-[9px] font-bold inline-flex items-center justify-center" title="PhonePe">पे</span>
+                      <span class="text-[10px] font-extrabold tracking-tight"><span class="text-[#002970]">Pay</span><span class="text-[#00baf2]">tm</span></span>
+                      <span class="text-[10px] font-extrabold italic tracking-tight text-[#4b5563]">BHIM<span class="text-[#f37021]">»</span></span>
+                    </div>
+                    <p class="text-[11px] leading-snug kh-receipt-muted font-medium">
+                      Works with GPay, PhonePe,<br/>Paytm &amp; BHIM
+                    </p>
+                    <div class="pt-0.5 flex items-center justify-center gap-1 text-[10.5px] kh-receipt-muted">
+                      <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 text-[#f5b324] shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.93 5.94 6.56.95-4.75 4.63 1.12 6.53L12 17.46l-5.86 3.09 1.12-6.53L2.51 9.39l6.56-.95L12 2.5z"/></svg>
+                      <span>Receipt Generated by <strong class="kh-receipt-ink">KirayaHub</strong></span>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>

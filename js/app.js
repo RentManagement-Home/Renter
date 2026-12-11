@@ -85,7 +85,7 @@ export function render(options = {}) {
     const canvas = document.getElementById(id);
     if (canvas && canvas.dataset.upiUri && window.QRCode) {
       window.QRCode.toCanvas(canvas, canvas.dataset.upiUri, {
-        width: id === "upi-qr-canvas" ? 200 : 84,
+        width: id === "upi-qr-canvas" ? 200 : 164,
         margin: 1,
       });
     }
