@@ -314,21 +314,7 @@ export function startSessionListeners(session) {
     )
   );
 
-  // 5. APP DOWNLOAD LINKS
-  unsubs.push(
-    onSnapshot(doc(db, COLLECTIONS.APP_LINKS, "android"), (snap) => {
-      state.appLinks.android = snap.exists() ? snap.data() : null;
-      syncHandlers.onRender();
-    })
-  );
-  unsubs.push(
-    onSnapshot(doc(db, COLLECTIONS.APP_LINKS, "ios"), (snap) => {
-      state.appLinks.ios = snap.exists() ? snap.data() : null;
-      syncHandlers.onRender();
-    })
-  );
-
-  // 6. NOTIFICATIONS (FILTERED TO ALL / RENTERS / MY PROPERTY / MY FLAT / MY UNIQUE ID)
+  // 5. NOTIFICATIONS (FILTERED TO ALL / RENTERS / MY PROPERTY / MY FLAT / MY UNIQUE ID)
   unsubs.push(
     onSnapshot(collection(db, COLLECTIONS.NOTIFICATIONS), (snap) => {
       const list = [];

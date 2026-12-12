@@ -23,6 +23,7 @@ import {
 } from "./chat.js";
 import { renderPaymentRoseCardHtml } from "./payment-rose.js";
 import { computeReceiptSummary } from "./receipt-helpers.js";
+import { pwaState } from "./pwa.js";
 
 /* ======================================================================
  * BRANDING & LOGIN VIEW
@@ -197,7 +198,14 @@ export function renderActiveTab() {
   const unreadChat = countUnreadAdminMessages(state.chatMessages, s.uniqueId) || Number(state.chatRoom?.unreadCountByRole?.renter || 0);
   const unreadNotifs = state.notifications.filter((n) => !state.readNotifIds.has(n.id)).length;
 
-  if (state.activeTab === "dashboard") {
+  if (
+    state.activeTab !== "upload-photo" &&
+    state.activeTab !== "payment" &&
+    state.activeTab !== "receipt" &&
+    state.activeTab !== "profile" &&
+    state.activeTab !== "manage-profile" &&
+    state.activeTab !== "maintenance"
+  ) {
     const settled = latest
       ? Number(latest.closingBalance || 0) <= 0 || ["paid", "settled"].includes(String(latest.status || "").toLowerCase())
       : true;
@@ -947,34 +955,7 @@ export function renderActiveTab() {
     `;
   }
 
-  // Download App Tab
-  const aLink = state.appLinks.android;
-  const iLink = state.appLinks.ios;
-  return `
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
-      ${[
-        { label: "Android", rec: aLink, fallback: "KirayaHub Android App (APK)" },
-        { label: "iOS", rec: iLink, fallback: "KirayaHub iOS App" },
-      ]
-        .map(
-          (item) => `
-        <article class="kh-card bg-white border border-slate-200/80 p-6 flex flex-col justify-between gap-5">
-          <div>
-            <span class="inline-block font-mono text-xs font-semibold px-2.5 py-1 rounded-full bg-[#F3F6F8] text-[#0F4C4C]">${esc(item.rec?.version || item.label)}</span>
-            <h3 class="font-display text-lg font-bold text-slate-900 mt-3">${esc(item.rec?.title || item.fallback)}</h3>
-            <p class="text-sm text-slate-600 mt-1">${esc(item.rec?.subtitle || "Official mobile installation link synced from Admin.")}</p>
-          </div>
-          ${
-            item.rec?.downloadUrl
-              ? `<a href="${esc(item.rec.downloadUrl)}" target="_blank" rel="noreferrer" class="w-full inline-flex justify-center rounded-xl bg-[#0F4C4C] hover:bg-[#0b3939] text-white font-semibold text-sm py-3 px-4 transition">Download for ${item.label}</a>`
-              : `<div class="rounded-xl border border-dashed border-slate-300 bg-[#F3F6F8] p-3.5 text-center text-xs text-slate-500">Link not published yet.</div>`
-          }
-        </article>
-      `
-        )
-        .join("")}
-    </div>
-  `;
+  return "";
 }
 
 /* ======================================================================
@@ -1660,6 +1641,36 @@ export function renderOverlays() {
     `;
   }
 
+  // iOS Safari Add-to-Home-Screen Guide Modal (Shown only on iOS Safari; never on Android)
+  if (pwaState.iosGuideOpen && pwaState.isIOS && !shouldHidePwaInstall()) {
+    html += `
+      <div id="kh-ios-install-modal" role="dialog" aria-modal="true" aria-labelledby="kh-ios-install-title" class="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4" data-close-overlay="ios-install">
+        <div class="w-full max-w-sm bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
+          <div class="p-6 text-center space-y-4">
+            <img src="${esc(pwaState.icon192Url)}" alt="KirayaHub App Logo" width="60" height="60" class="h-15 w-15 rounded-2xl mx-auto shadow-md" />
+            <div>
+              <h3 id="kh-ios-install-title" class="font-display text-lg font-bold text-slate-900">Install KirayaHub on iOS</h3>
+              <p class="text-xs text-slate-500 mt-1">Add to your iPhone or iPad Home Screen for full-screen access.</p>
+            </div>
+            <ol class="text-left text-sm text-slate-700 bg-[#F3F6F8] rounded-xl p-4 space-y-2.5">
+              <li class="flex items-start gap-2.5">
+                <span class="h-5 w-5 rounded-full bg-[#2563EB] text-white text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">1</span>
+                <span>Tap the <strong>Share</strong> icon in Safari&rsquo;s toolbar.</span>
+              </li>
+              <li class="flex items-start gap-2.5">
+                <span class="h-5 w-5 rounded-full bg-[#2563EB] text-white text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">2</span>
+                <span>Scroll down and tap <strong>Add to Home Screen</strong>, then tap <strong>Add</strong>.</span>
+              </li>
+            </ol>
+            <button type="button" data-close-overlay="ios-install" class="w-full rounded-xl bg-[#0F4C4C] hover:bg-[#0b3939] text-white font-semibold text-sm py-2.5 px-4 cursor-pointer transition">
+              Got It
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   return html;
 }
 
@@ -1686,7 +1697,6 @@ export function renderPortal() {
     receipt: "Receipts",
     profile: "My Profile & Account",
     maintenance: "Maintenance",
-    "download-app": "App Download",
     "manage-profile": "My Profile & Account",
   };
   const currentLabel = tabLabels[state.activeTab] || "Home";
@@ -1699,7 +1709,7 @@ export function renderPortal() {
     { type: "tab", id: "maintenance", label: "Maintenance", icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>` },
     { type: "action", action: "open-chat", label: "Admin Chat", badge: unreadChat, icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>` },
     { type: "action", action: "open-notifs", label: "Notices", badge: unreadNotifs, icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>` },
-    { type: "tab", id: "download-app", label: "App Download", icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>` },
+    { type: "action", action: "install-pwa", label: pwaState.installing ? "Installing..." : "App Download", icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>` },
     { type: "tab", id: "profile", label: "My Profile & Account", icon: `<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>` },
   ];
 

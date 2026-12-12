@@ -60,6 +60,11 @@ import {
 } from "./chat.js";
 import { mountPaymentRoseEffects } from "./payment-rose.js";
 import {
+  initPwa,
+  triggerPwaInstall,
+  closeIosInstallGuide,
+} from "./pwa.js";
+import {
   renderLogin,
   renderPortal,
 } from "./views.js";
@@ -288,6 +293,14 @@ export function bindEvents() {
         state.passwordFeedback = { error: "", success: "", busy: false };
         render();
       }
+      if (act === "install-pwa") {
+        const wasMenuOpen = state.mobileMenuOpen;
+        state.mobileMenuOpen = false;
+        void triggerPwaInstall();
+        if (wasMenuOpen) {
+          render({ historyMode: "skip" });
+        }
+      }
     })
   );
 
@@ -304,6 +317,11 @@ export function bindEvents() {
       if (t === "profile-modal") {
         state.profileModalOpen = false;
         state.profileAction = "";
+      }
+      if (t === "ios-install") {
+        closeIosInstallGuide();
+        render({ historyMode: "skip" });
+        return;
       }
       render({ historyMode: "pop-if-back" });
     })
@@ -907,6 +925,7 @@ initAuthHandlers({ onRender: render });
 initSyncHandlers({ onRender: render });
 initChatHandlers({ onRender: render });
 initRouterListeners({ onRender: render, onChatOpen: markChatRead });
+initPwa({ onUpdate: () => render({ historyMode: "skip" }) });
 
 startBrandingListener();
 applyTheme(state.theme);

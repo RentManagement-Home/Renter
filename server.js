@@ -13,6 +13,7 @@ const MIME_TYPES = {
   ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -46,13 +47,21 @@ function isBlockedPath(normalizedPath) {
 
 async function sendFile(res, filePath, isHead) {
   const ext = path.extname(filePath).toLowerCase();
-  const contentType = MIME_TYPES[ext] || "application/octet-stream";
+  const baseName = path.basename(filePath).toLowerCase();
+  const contentType =
+    baseName === "manifest.json"
+      ? "application/manifest+json; charset=utf-8"
+      : MIME_TYPES[ext] || "application/octet-stream";
   const data = await fs.readFile(filePath);
-  res.writeHead(200, {
+  const headers = {
     "Content-Type": contentType,
     "Content-Length": data.length,
     "Cache-Control": "no-cache",
-  });
+  };
+  if (baseName === "service-worker.js") {
+    headers["Service-Worker-Allowed"] = "/";
+  }
+  res.writeHead(200, headers);
   if (isHead) {
     res.end();
   } else {

@@ -34,7 +34,6 @@ export const COLLECTIONS = {
   MEDIA_GLOBAL: "media_verification_global",
   MEDIA_RENTERS: "media_verification_renters",
   MEDIA_HISTORY: "media_verification_history",
-  APP_LINKS: "app_links",
   CHAT_ROOMS: "private_chat_rooms",
   MAINTENANCE: "maintenanceTickets",
   SESSIONS: "renter_sessions",

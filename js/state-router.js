@@ -95,7 +95,6 @@ export const VALID_PORTAL_TABS = new Set([
   "upload-photo",
   "receipt",
   "maintenance",
-  "download-app",
   "profile",
   "manage-profile",
 ]);
@@ -110,8 +109,6 @@ export const TAB_HASH_ALIASES = {
   receipts: "receipt",
   receipt: "receipt",
   maintenance: "maintenance",
-  "download-app": "download-app",
-  app: "download-app",
   profile: "profile",
   "manage-profile": "manage-profile",
 };
@@ -523,7 +520,6 @@ export const state = {
   slotFeedback: {},
   renterDocs: null,
   tickets: [],
-  appLinks: { android: null, ios: null },
   notifications: [],
   readNotifIds: loadReadNotifs(),
   chatRoom: null,
