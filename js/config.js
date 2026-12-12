@@ -3,6 +3,7 @@ import {
   getAuth,
   setPersistence,
   browserLocalPersistence,
+  browserSessionPersistence,
 } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
 import { getFirestore } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 
@@ -126,4 +127,11 @@ export const TOAST_FADE_OUT_MS = 300;
 export const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const db = getFirestore(app);
 export const auth = getAuth(app);
-setPersistence(auth, browserLocalPersistence).catch(() => {});
+
+export async function configureFirebaseAuthPersistence(rememberMe) {
+  const mode = rememberMe ? browserLocalPersistence : browserSessionPersistence;
+  try {
+    await setPersistence(auth, mode);
+  } catch (_) {}
+  return rememberMe ? "local" : "session";
+}

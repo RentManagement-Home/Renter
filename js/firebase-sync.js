@@ -28,7 +28,9 @@ import {
   state,
   saveStoredBranding,
   saveStoredWorkspaceCache,
+  saveStoredSession,
 } from "./state-router.js";
+import { isSessionRemembered } from "./session-persistence.js";
 import {
   forceLogout,
   evaluateUserDocSnapshot,
@@ -227,16 +229,16 @@ export function startSessionListeners(session) {
             liveEmail !== (state.session.email || "") ||
             liveStatus !== state.session.status
           ) {
-            state.session = {
-              ...state.session,
-              name: liveName || state.session.name,
-              username: liveUser,
-              email: liveEmail,
-              status: liveStatus,
-            };
-            try {
-              localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.session));
-            } catch (_) {}
+            state.session = saveStoredSession(
+              {
+                ...state.session,
+                name: liveName || state.session.name,
+                username: liveUser,
+                email: liveEmail,
+                status: liveStatus,
+              },
+              isSessionRemembered(state.session)
+            );
             syncHandlers.onRender();
           }
         }

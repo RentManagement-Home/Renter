@@ -2,30 +2,27 @@ import { STORAGE_KEYS } from "./config.js";
 import {
   matchUid,
   getCurrentMonthKeyIST,
-  normalizeAccountStatus,
-  isStoredSessionShapeValid,
 } from "./utils.js";
+import {
+  saveSessionToStorage,
+  loadSessionFromStorage,
+  clearSessionFromStorage,
+  getScopedStoresForSession,
+} from "./session-persistence.js";
 
 /* ======================================================================
  * PERSISTENCE LOADERS (SESSION, THEME, BRANDING, UI & WORKSPACE CACHE)
  * ==================================================================== */
 export function loadStoredSession() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.SESSION);
-    if (!raw) return null;
-    const p = JSON.parse(raw);
-    if (!isStoredSessionShapeValid(p)) {
-      localStorage.removeItem(STORAGE_KEYS.SESSION);
-      return null;
-    }
-    return {
-      ...p,
-      status: normalizeAccountStatus(p),
-      sessionId: String(p.sessionId || "").trim(),
-    };
-  } catch {
-    return null;
-  }
+  return loadSessionFromStorage({ key: STORAGE_KEYS.SESSION });
+}
+
+export function saveStoredSession(session, rememberMe) {
+  return saveSessionToStorage(session, rememberMe, { key: STORAGE_KEYS.SESSION });
+}
+
+export function clearStoredSession() {
+  clearSessionFromStorage({ key: STORAGE_KEYS.SESSION });
 }
 
 export function loadReadNotifs() {
@@ -153,7 +150,7 @@ export function parseTabFromLocationHash(hash) {
   return { tab: null };
 }
 
-export function loadStoredUiState() {
+export function loadStoredUiState(session = null) {
   let base = {
     activeTab: "dashboard",
     profileAction: "",
@@ -164,8 +161,9 @@ export function loadStoredUiState() {
     selectedReceiptId: "",
   };
   try {
-    const rawUi = localStorage.getItem(STORAGE_KEYS.UI_STATE);
-    const rawTab = localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB);
+    const { primary } = getScopedStoresForSession(session);
+    const rawUi = primary?.getItem(STORAGE_KEYS.UI_STATE);
+    const rawTab = primary?.getItem(STORAGE_KEYS.ACTIVE_TAB);
     if (rawUi) {
       const p = JSON.parse(rawUi);
       if (p && typeof p === "object") {
@@ -200,6 +198,7 @@ export function loadStoredUiState() {
 }
 
 export function saveStoredUiState() {
+  if (!state.session) return;
   try {
     const activeTab = normalizePortalTab(state.activeTab, "dashboard");
     const payload = {
@@ -217,8 +216,11 @@ export function saveStoredUiState() {
         ? String(state.selectedReceipt.id)
         : String(state.selectedReceiptId || ""),
     };
-    localStorage.setItem(STORAGE_KEYS.ACTIVE_TAB, activeTab);
-    localStorage.setItem(STORAGE_KEYS.UI_STATE, JSON.stringify(payload));
+    const { primary, secondary } = getScopedStoresForSession(state.session);
+    primary?.setItem(STORAGE_KEYS.ACTIVE_TAB, activeTab);
+    primary?.setItem(STORAGE_KEYS.UI_STATE, JSON.stringify(payload));
+    secondary?.removeItem(STORAGE_KEYS.ACTIVE_TAB);
+    secondary?.removeItem(STORAGE_KEYS.UI_STATE);
   } catch (_) {}
 }
 
@@ -444,7 +446,8 @@ export function loadStoredWorkspaceCache(session) {
   };
   if (!session?.uniqueId) return empty;
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.WORKSPACE_CACHE);
+    const { primary } = getScopedStoresForSession(session);
+    const raw = primary?.getItem(STORAGE_KEYS.WORKSPACE_CACHE);
     if (!raw) return empty;
     const p = JSON.parse(raw);
     if (!p || !matchUid(p.uniqueId, session.uniqueId)) return empty;
@@ -464,7 +467,8 @@ export function loadStoredWorkspaceCache(session) {
 export function saveStoredWorkspaceCache() {
   if (!state.session?.uniqueId) return;
   try {
-    localStorage.setItem(
+    const { primary, secondary } = getScopedStoresForSession(state.session);
+    primary?.setItem(
       STORAGE_KEYS.WORKSPACE_CACHE,
       JSON.stringify({
         uniqueId: state.session.uniqueId,
@@ -476,6 +480,7 @@ export function saveStoredWorkspaceCache() {
         contactInfo: state.contactInfo,
       })
     );
+    secondary?.removeItem(STORAGE_KEYS.WORKSPACE_CACHE);
   } catch (_) {}
 }
 
@@ -483,7 +488,7 @@ export function saveStoredWorkspaceCache() {
  * CENTRAL APPLICATION STATE
  * ==================================================================== */
 const initialSession = loadStoredSession();
-const initialUiState = loadStoredUiState();
+const initialUiState = loadStoredUiState(initialSession);
 const initialWsCache = loadStoredWorkspaceCache(initialSession);
 const initialSelectedReceipt =
   initialUiState.selectedReceiptId && Array.isArray(initialWsCache.bills)
@@ -499,6 +504,7 @@ export const state = {
   loginError: "",
   loginBusy: false,
   showPass: false,
+  rememberMe: false,
   showForgotHelp: false,
   branding: loadStoredBranding(),
   activeTab: initialSession ? initialUiState.activeTab : "dashboard",

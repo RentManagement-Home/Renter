@@ -148,7 +148,11 @@ export function renderLogin() {
                       ${eyeSvg}
                     </button>
                   </div>
-                  <div class="mt-2 flex justify-end">
+                  <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <label for="login-remember" class="inline-flex items-center gap-2 text-[12.5px] font-medium text-slate-700 hover:text-slate-900 cursor-pointer select-none">
+                      <input id="login-remember" name="rememberMe" type="checkbox" ${state.rememberMe ? "checked" : ""} class="h-4 w-4 rounded border-slate-300 text-[#0F8A75] accent-[#0F8A75] focus:ring-2 focus:ring-[#0F8A75]/25 cursor-pointer" />
+                      <span>Remember Me</span>
+                    </label>
                     <button type="button" id="forgot-pass-help-btn" aria-expanded="${state.showForgotHelp ? "true" : "false"}" class="text-[12px] font-medium text-[#0F8A75] hover:text-[#0B6B5A] hover:underline cursor-pointer transition">
                       Forgot Password? Contact Admin
                     </button>

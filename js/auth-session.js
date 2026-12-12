@@ -12,6 +12,7 @@ import {
   STORAGE_KEYS,
   SESSION_REVOCATION_MESSAGES,
   ACCESS_DENIED_MSG,
+  configureFirebaseAuthPersistence,
 } from "./config.js";
 import {
   normStr,
@@ -25,6 +26,7 @@ import {
   saveStoredBranding,
   resetPortalHistoryTracker,
 } from "./state-router.js";
+import { evaluateCrossTabStorageEvent } from "./session-persistence.js";
 
 /* ======================================================================
  * SESSION CLEANUP & RENDER CALLBACK REGISTRATION
@@ -248,6 +250,7 @@ export function forceLogout(reason = "", options = {}) {
     void releaseSessionInFirestore(prevSession);
   }
   void signOutFirebaseAuthSafe();
+  void configureFirebaseAuthPersistence(false);
   try {
     const preservedBranding = { iconUrl: state.branding?.iconUrl || "" };
     localStorage.clear();
@@ -258,6 +261,7 @@ export function forceLogout(reason = "", options = {}) {
   } catch (_) {}
 
   state.session = null;
+  state.rememberMe = false;
   state.property = null;
   state.flat = null;
   state.bills = [];
@@ -313,20 +317,10 @@ export function forceLogout(reason = "", options = {}) {
 // Cross-tab logout & single-session sync
 window.addEventListener("storage", (e) => {
   if (!state.session) return;
-  if (e.key === null || (e.key === STORAGE_KEYS.SESSION && !e.newValue)) {
-    forceLogout("Your session ended. Please sign in again.");
-    return;
-  }
-  if (e.key === STORAGE_KEYS.SESSION && e.newValue) {
-    try {
-      const next = JSON.parse(e.newValue);
-      if (
-        next?.sessionId &&
-        state.session.sessionId &&
-        String(next.sessionId) !== String(state.session.sessionId)
-      ) {
-        forceLogout(SESSION_REVOCATION_MESSAGES.SESSION_REPLACED);
-      }
-    } catch (_) {}
+  const verdict = evaluateCrossTabStorageEvent(e, state.session, STORAGE_KEYS.SESSION);
+  if (verdict.action === "logout") {
+    forceLogout(verdict.reason || "Your session ended. Please sign in again.");
+  } else if (verdict.action === "replaced") {
+    forceLogout(SESSION_REVOCATION_MESSAGES.SESSION_REPLACED);
   }
 });

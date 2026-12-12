@@ -12,6 +12,7 @@ import {
   STORAGE_KEYS,
   ACCESS_DENIED_MSG,
   SESSION_REVOCATION_MESSAGES,
+  configureFirebaseAuthPersistence,
 } from "./config.js";
 import {
   sanitizeUserFacingMessage,
@@ -34,10 +35,12 @@ import {
   state,
   applyTheme,
   normalizePortalTab,
+  saveStoredSession,
   saveStoredUiState,
   syncPortalHistory,
   initRouterListeners,
 } from "./state-router.js";
+import { isSessionRemembered } from "./session-persistence.js";
 import {
   initAuthHandlers,
   generateSessionId,
@@ -100,12 +103,21 @@ export function render(options = {}) {
  * ==================================================================== */
 export function bindEvents() {
   // Login Form
+  const loginRemember = document.getElementById("login-remember");
+  if (loginRemember) {
+    loginRemember.addEventListener("change", () => {
+      state.rememberMe = Boolean(loginRemember.checked);
+    });
+  }
+
   const loginForm = document.getElementById("login-form");
   if (loginForm) {
     loginForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const u = document.getElementById("login-user").value.trim().toLowerCase();
       const p = document.getElementById("login-pass").value;
+      const rememberMe = Boolean(document.getElementById("login-remember")?.checked);
+      state.rememberMe = rememberMe;
       state.loginError = "";
       state.kickoutNotice = "";
       state.loginBusy = true;
@@ -146,6 +158,7 @@ export function bindEvents() {
               role: "renter",
               status: "active",
               sessionId,
+              rememberMe,
               aadhaar: String(matched.aadhaar || ""),
               assignedProperty: String(matched.assignedProperty || ""),
               assignedFlat: String(matched.assignedFlat || ""),
@@ -156,11 +169,12 @@ export function bindEvents() {
               aadhaarBackUrl: String(matched.aadhaarBackUrl || ""),
               loggedInAtMs: nowMs,
             };
+            await configureFirebaseAuthPersistence(rememberMe);
             await persistSessionToFirestore(sess);
-            localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(sess));
-            state.session = sess;
+            const persistedSession = saveStoredSession(sess, rememberMe);
+            state.session = persistedSession;
             state.loginBusy = false;
-            startSessionListeners(sess);
+            startSessionListeners(persistedSession);
             render();
             showToast("Signed in successfully.", "success", { title: "Welcome Back" });
             return;
@@ -667,8 +681,10 @@ export function bindEvents() {
           name: newName,
           updatedAtMs: Date.now(),
         });
-        state.session = { ...s, name: newName };
-        localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.session));
+        state.session = saveStoredSession(
+          { ...s, name: newName },
+          isSessionRemembered(s)
+        );
         state.profileFeedback = {
           error: "",
           success: "Your display name has been updated.",
@@ -730,8 +746,10 @@ export function bindEvents() {
           username: cleanUser,
           updatedAtMs: Date.now(),
         });
-        state.session = { ...s, username: cleanUser };
-        localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.session));
+        state.session = saveStoredSession(
+          { ...s, username: cleanUser },
+          isSessionRemembered(s)
+        );
         state.profileFeedback = {
           error: "",
           success: `Username updated to @${cleanUser}.`,
@@ -771,8 +789,10 @@ export function bindEvents() {
           email: newEmail,
           updatedAtMs: Date.now(),
         });
-        state.session = { ...s, email: newEmail };
-        localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.session));
+        state.session = saveStoredSession(
+          { ...s, email: newEmail },
+          isSessionRemembered(s)
+        );
         state.profileFeedback = {
           error: "",
           success: "Your email address has been updated.",
@@ -892,21 +912,25 @@ startBrandingListener();
 applyTheme(state.theme);
 
 if (state.session) {
+  const remembered = isSessionRemembered(state.session);
+  void configureFirebaseAuthPersistence(remembered);
   if (!state.session.sessionId) {
-    state.session = {
-      ...state.session,
-      status: "active",
-      sessionId: generateSessionId(),
-    };
-    try {
-      localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.session));
-    } catch (_) {}
+    state.session = saveStoredSession(
+      {
+        ...state.session,
+        status: "active",
+        sessionId: generateSessionId(),
+      },
+      remembered
+    );
     persistSessionToFirestore(state.session).finally(() => {
       if (state.session) startSessionListeners(state.session);
     });
   } else {
     startSessionListeners(state.session);
   }
+} else {
+  void configureFirebaseAuthPersistence(false);
 }
 
 render();

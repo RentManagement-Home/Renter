@@ -182,8 +182,8 @@ html[data-theme="dark"] #kh-login-screen #kh-login-card input:not([type="checkbo
   color: #0f172a !important;
   border-color: #dbe3ea !important;
 }
-#kh-login-screen #kh-login-card input:focus,
-html[data-theme="dark"] #kh-login-screen #kh-login-card input:focus {
+#kh-login-screen #kh-login-card input:not([type="checkbox"]):not([type="file"]):focus,
+html[data-theme="dark"] #kh-login-screen #kh-login-card input:not([type="checkbox"]):not([type="file"]):focus {
   background-color: #ffffff !important;
   border-color: #0f8a75 !important;
   box-shadow: 0 0 0 3px rgba(15, 138, 117, 0.14) !important;
