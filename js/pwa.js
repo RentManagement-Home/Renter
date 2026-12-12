@@ -4,7 +4,6 @@ import {
   isIOSUserAgent,
   shouldHideInstallUI,
   resolveInstallAction,
-  buildDynamicManifest,
 } from "./pwa-helpers.js";
 
 /* ======================================================================
@@ -38,25 +37,48 @@ function notifyPwaUpdate() {
   } catch (_) {}
 }
 
-// Capture beforeinstallprompt & appinstalled IMMEDIATELY at module evaluation time
-// so we never miss the browser event before render/init completes.
+// Hydrate any beforeinstallprompt / appinstalled captured by the inline <head>
+// script before ES modules (and remote Firebase imports) finished loading.
 if (typeof window !== "undefined") {
-  window.addEventListener("beforeinstallprompt", (event) => {
-    event.preventDefault();
-    pwaState.deferredPrompt = event;
-    notifyPwaUpdate();
-  });
-
-  window.addEventListener("appinstalled", () => {
+  if (window.__khDeferredPrompt) {
+    pwaState.deferredPrompt = window.__khDeferredPrompt;
+  }
+  if (window.__khAppInstalled) {
     pwaState.isInstalled = true;
     pwaState.deferredPrompt = null;
+  }
+
+  const syncPromptFromWindow = () => {
+    if (window.__khDeferredPrompt) {
+      pwaState.deferredPrompt = window.__khDeferredPrompt;
+      notifyPwaUpdate();
+    }
+  };
+
+  const handleInstalled = () => {
+    pwaState.isInstalled = true;
+    pwaState.deferredPrompt = null;
+    window.__khDeferredPrompt = null;
+    window.__khAppInstalled = true;
     pwaState.iosGuideOpen = false;
     pwaState.installing = false;
     notifyPwaUpdate();
     showToast("KirayaHub has been added to your home screen.", "success", {
       title: "App Installed",
     });
+  };
+
+  window.addEventListener("kh:install-prompt-ready", syncPromptFromWindow);
+  window.addEventListener("kh:app-installed", handleInstalled);
+
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    window.__khDeferredPrompt = event;
+    pwaState.deferredPrompt = event;
+    notifyPwaUpdate();
   });
+
+  window.addEventListener("appinstalled", handleInstalled);
 
   try {
     const standaloneMedia = window.matchMedia("(display-mode: standalone)");
@@ -257,6 +279,10 @@ export function injectDynamicManifestAndIcons() {
   if (typeof document === "undefined" || typeof window === "undefined") return;
 
   try {
+    // Generate crisp HTML5 Canvas PNG data URLs for in-app UI previews (e.g. iOS modal)
+    // while keeping <link rel="manifest" href="./manifest.json"> pointing to the real
+    // HTTP/HTTPS manifest.json & static ./icons/*.png files required by Chrome/Android
+    // WebAPK installability checks (Chrome rejects blob: manifest URLs for installation).
     const icon192 = generateCanvasAppIcon(192, { maskable: false });
     const icon512 = generateCanvasAppIcon(512, { maskable: false });
     const iconMaskable512 = generateCanvasAppIcon(512, { maskable: true });
@@ -267,61 +293,17 @@ export function injectDynamicManifestAndIcons() {
     if (iconMaskable512) pwaState.iconMaskable512Url = iconMaskable512;
     if (apple180) pwaState.appleTouchIconUrl = apple180;
 
-    // Update browser favicon & iOS apple-touch-icon so icons never break on GitHub Pages
-    const faviconEl =
-      document.querySelector('link[rel="icon"]') ||
-      (() => {
-        const el = document.createElement("link");
-        el.rel = "icon";
-        el.type = "image/png";
-        document.head.appendChild(el);
-        return el;
-      })();
-    if (icon192) {
-      faviconEl.type = "image/png";
-      faviconEl.href = icon192;
-    }
-
-    const appleEl =
-      document.querySelector('link[rel="apple-touch-icon"]') ||
-      (() => {
-        const el = document.createElement("link");
-        el.rel = "apple-touch-icon";
-        document.head.appendChild(el);
-        return el;
-      })();
-    if (apple180) {
-      appleEl.href = apple180;
-    }
-
-    // Build dynamic manifest with Canvas PNG Data URLs and resolved relative GitHub Pages scope
-    const manifestObj = buildDynamicManifest({
-      baseHref: window.location.href,
-      icon192: pwaState.icon192Url,
-      icon512: pwaState.icon512Url,
-      iconMaskable512: pwaState.iconMaskable512Url,
-    });
-
-    const manifestBlob = new Blob([JSON.stringify(manifestObj)], {
-      type: "application/manifest+json",
-    });
-    const nextBlobUrl = URL.createObjectURL(manifestBlob);
-
-    if (pwaState.manifestBlobUrl) {
-      try {
-        URL.revokeObjectURL(pwaState.manifestBlobUrl);
-      } catch (_) {}
-    }
-    pwaState.manifestBlobUrl = nextBlobUrl;
-
-    let manifestLink = document.getElementById("kh-pwa-manifest") || document.querySelector('link[rel="manifest"]');
+    // Ensure static manifest link exists (never replace valid ./manifest.json with blob:)
+    let manifestLink =
+      document.getElementById("kh-pwa-manifest") ||
+      document.querySelector('link[rel="manifest"]');
     if (!manifestLink) {
       manifestLink = document.createElement("link");
       manifestLink.rel = "manifest";
       manifestLink.id = "kh-pwa-manifest";
+      manifestLink.href = "./manifest.json";
       document.head.appendChild(manifestLink);
     }
-    manifestLink.href = nextBlobUrl;
   } catch (_) {}
 }
 
@@ -407,6 +389,9 @@ export function shouldHidePwaInstall() {
 }
 
 export function getPwaInstallAction() {
+  if (typeof window !== "undefined" && window.__khDeferredPrompt && !pwaState.deferredPrompt) {
+    pwaState.deferredPrompt = window.__khDeferredPrompt;
+  }
   return resolveInstallAction({
     hasDeferredPrompt: Boolean(pwaState.deferredPrompt),
     isStandalone: pwaState.isStandalone,
@@ -420,6 +405,9 @@ export function closeIosInstallGuide() {
 }
 
 export async function triggerPwaInstall() {
+  if (typeof window !== "undefined" && window.__khDeferredPrompt && !pwaState.deferredPrompt) {
+    pwaState.deferredPrompt = window.__khDeferredPrompt;
+  }
   const action = getPwaInstallAction();
 
   if (action === "hidden") {
@@ -430,15 +418,22 @@ export async function triggerPwaInstall() {
     return { status: "hidden" };
   }
 
-  // Direct Native Auto-Install on Android Chrome / Chromium (NO 3-step manual popup)
+  // Direct Native Auto-Install on Android Chrome / Chromium (NO 3-step manual popup).
+  // CRITICAL: Call promptEvent.prompt() SYNCHRONOUSLY before any DOM re-render so
+  // the browser preserves transient user activation.
   if (action === "native-prompt" && pwaState.deferredPrompt) {
     const promptEvent = pwaState.deferredPrompt;
-    pwaState.installing = true;
-    notifyPwaUpdate();
     try {
-      await promptEvent.prompt();
+      const promptPromise = promptEvent.prompt();
+      pwaState.installing = true;
+      notifyPwaUpdate();
+
+      await promptPromise;
       const choice = await promptEvent.userChoice;
       pwaState.deferredPrompt = null;
+      if (typeof window !== "undefined") {
+        window.__khDeferredPrompt = null;
+      }
       pwaState.installing = false;
       if (choice?.outcome === "accepted") {
         pwaState.isInstalled = true;
@@ -449,6 +444,10 @@ export async function triggerPwaInstall() {
       return { status: "dismissed" };
     } catch (_) {
       pwaState.installing = false;
+      pwaState.deferredPrompt = null;
+      if (typeof window !== "undefined") {
+        window.__khDeferredPrompt = null;
+      }
       notifyPwaUpdate();
       return { status: "error" };
     }
@@ -461,11 +460,28 @@ export async function triggerPwaInstall() {
     return { status: "ios-guide" };
   }
 
-  // Browser hasn't provided beforeinstallprompt yet (e.g. already installed or unsupported browser)
+  // Check if running inside an embedded preview iframe (browsers block beforeinstallprompt in iframes)
+  let inIframe = false;
+  try {
+    inIframe = typeof window !== "undefined" && window.self !== window.top;
+  } catch (_) {
+    inIframe = true;
+  }
+
+  if (inIframe) {
+    showToast(
+      "Open KirayaHub directly in a full Chrome tab (outside the preview frame) to install the app.",
+      "info",
+      { title: "Open in Browser to Install" }
+    );
+    return { status: "iframe-blocked" };
+  }
+
+  // Fallback when browser hasn't provided beforeinstallprompt (e.g. recently dismissed or non-Chromium)
   showToast(
-    "Open KirayaHub in Chrome on Android or Safari on iPhone to install directly to your home screen.",
+    "Tap your browser menu (⋮) and choose 'Install app' or 'Add to Home screen'.",
     "info",
-    { title: "Install Prompt Not Ready" }
+    { title: "Install KirayaHub" }
   );
   return { status: "unavailable" };
 }

@@ -12,6 +12,29 @@
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
     <link rel="manifest" id="kh-pwa-manifest" href="./manifest.json" />
+    <script>
+      (function () {
+        window.__khDeferredPrompt = null;
+        window.__khAppInstalled = false;
+        window.addEventListener("beforeinstallprompt", function (e) {
+          e.preventDefault();
+          window.__khDeferredPrompt = e;
+          window.dispatchEvent(new CustomEvent("kh:install-prompt-ready"));
+        });
+        window.addEventListener("appinstalled", function () {
+          window.__khDeferredPrompt = null;
+          window.__khAppInstalled = true;
+          window.dispatchEvent(new CustomEvent("kh:app-installed"));
+        });
+        if ("serviceWorker" in navigator) {
+          window.addEventListener("load", function () {
+            navigator.serviceWorker
+              .register("./service-worker.js", { scope: "./", updateViaCache: "none" })
+              .catch(function () {});
+          });
+        }
+      })();
+    </script>
     <meta
       name="description"
       content="KirayaHub Renter Portal for viewing rent bills, submitting payments, uploading meter photos, and contacting property management."

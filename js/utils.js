@@ -4,6 +4,7 @@ import {
   TOAST_AUTO_DISMISS_MS,
   TOAST_FADE_OUT_MS,
 } from "./config.js";
+export { buildUpiUri } from "./upi-helpers.js";
 
 /* ======================================================================
  * STRICT UNIQUE ID ISOLATION & FORMATTING HELPERS
@@ -296,13 +297,6 @@ export const todayISOIST = () =>
     day: "2-digit",
   }).format(new Date());
 
-export const buildUpiUri = (upiId, payeeName, amount, note) => {
-  if (!upiId) return "";
-  const q = new URLSearchParams({ pa: upiId.trim(), pn: payeeName || "KirayaHub", cu: "INR" });
-  if (Number(amount) > 0) q.set("am", String(Math.round(Number(amount) * 100) / 100));
-  if (note) q.set("tn", note);
-  return `upi://pay?${q.toString()}`;
-};
 
 export function getInitials(name, fallback = "RN") {
   const parts = String(name || "")

@@ -296,10 +296,11 @@ export function bindEvents() {
       if (act === "install-pwa") {
         const wasMenuOpen = state.mobileMenuOpen;
         state.mobileMenuOpen = false;
-        void triggerPwaInstall();
-        if (wasMenuOpen) {
-          render({ historyMode: "skip" });
-        }
+        void triggerPwaInstall().then((res) => {
+          if (wasMenuOpen && (res?.status === "unavailable" || res?.status === "iframe-blocked")) {
+            render({ historyMode: "skip" });
+          }
+        });
       }
     })
   );
